@@ -14,6 +14,16 @@ struct AIPane: View {
                             .foregroundStyle(Palette.muted)
                             .lineLimit(1)
                     }
+                    if session.tuiProcessRunning {
+                        Button { session.confirmTerminalEnd = true } label: {
+                            Image(systemName: "stop.circle")
+                        }
+                        .buttonStyle(IconButtonStyle())
+                        .disabled(session.preparingTUI || session.pendingTUI != nil)
+                        .help(Copy.t("结束会话…", "End session…"))
+                        .accessibilityLabel(Copy.t("结束会话", "End session"))
+                        .accessibilityIdentifier("end-terminal-session")
+                    }
                     Button { session.toggleOther() } label: {
                         Image(systemName: "chevron.down")
                     }
@@ -32,7 +42,7 @@ struct AIPane: View {
             }
             if session.showsComposer {
                 ComposerBar(session: session)
-                Text(Copy.t("发给 \(session.tuiTitle) 是终端会话，不是副本沙箱。", "Sending to \(session.tuiTitle) is a terminal session, not the copy sandbox."))
+                Text(session.terminalNotice)
                     .font(.system(size: 11.5))
                     .foregroundStyle(Palette.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,6 +72,7 @@ struct AIPane: View {
         } else {
             ZStack {
                 TerminalHostView(session: session)
+                    .id(session.tuiEpoch)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Palette.ttyWell)
                     .clipShape(RoundedRectangle(cornerRadius: LivePanelChrome.cardRadius, style: .continuous))

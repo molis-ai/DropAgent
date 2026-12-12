@@ -19,32 +19,25 @@ public enum StageEdit {
         "csv", "log",
     ]
 
-    public static func editableURL(_ item: Item, inboxRoot: URL, jobsRoot: URL) -> URL? {
-        switch item.status {
-        case .running, .confirm:
-            return nil
-        case .idle, .done, .sent, .failed:
-            break
-        }
+    /// A possible target for the view's version check, never a grant to edit.
+    public static func textCandidate(_ item: Item) -> URL? {
+        guard item.status != .running, item.status != .confirm else { return nil }
         switch item.kind {
-        case .image, .pdf, .folder, .url:
-            return nil
-        case .web:
-            guard let part = item.parts.first(where: { $0.name.lowercased().hasSuffix(".md") }) else {
-                return nil
-            }
-            return ownedEditableFile(part.url, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
+        case .image, .pdf, .folder, .url: return nil
+        case .web: return item.parts.first { $0.name.lowercased().hasSuffix(".md") }?.url
         case .clip, .markdown, .file:
-            if let output = item.output {
-                return ownedEditableFile(output, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
-            }
-            guard let url = preferredTextURL(in: item) else { return nil }
-            return ownedEditableFile(url, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
+            return item.output ?? item.parts.first { isListedText($0.url) }?.url
         }
     }
 
+    public static func editableURL(_ item: Item, inboxRoot: URL, jobsRoot: URL) -> URL? {
+        guard let url = textCandidate(item) else { return nil }
+        return ownedEditableFile(url, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
+    }
+
     public static func read(_ url: URL) -> String {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        if let draft = buffer.queue.sync(execute: { buffer.pending[url]?.text }) { return draft }
+        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
 
     public static func write(_ text: String, to url: URL, inboxRoot: URL, jobsRoot: URL) throws {
@@ -56,8 +49,8 @@ public enum StageEdit {
             throw StageEditError.notOwned
         }
         guard isListedText(url) else { throw StageEditError.notText }
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .linkCountKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true, values.linkCount == 1 else {
             throw StageEditError.notText
         }
         try text.write(to: url, atomically: true, encoding: .utf8)
@@ -65,7 +58,7 @@ public enum StageEdit {
 
     public static func schedule(_ text: String, to url: URL, inboxRoot: URL, jobsRoot: URL) {
         buffer.queue.async {
-            buffer.pending = Pending(url: url, text: text, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
+            buffer.pending[url] = Pending(url: url, text: text, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
             buffer.work?.cancel()
             let work = DispatchWorkItem {
                 writePending()
@@ -78,11 +71,41 @@ public enum StageEdit {
         }
     }
 
-    public static func flush() {
+    public static func onSaveStateChange(_ action: @escaping @Sendable (Bool) -> Void) {
+        buffer.queue.sync { buffer.onState = action }
+    }
+
+    @discardableResult
+    public static func flush() -> Bool {
         buffer.queue.sync {
             buffer.work?.cancel()
             buffer.work = nil
             writePending()
+            return buffer.pending.isEmpty
+        }
+    }
+
+    /// Called only after an explicit choice of destination. New copies are
+    /// verified before removing anything from the retry buffer.
+    public static func rescueDrafts(in directory: URL) throws -> URL? {
+        try buffer.queue.sync {
+            guard !buffer.pending.isEmpty else { return nil }
+            let folder = directory.appendingPathComponent("DropAgent Drafts " + UUID().uuidString.prefix(8), isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            for (index, draft) in buffer.pending.values.enumerated() {
+                var name = draft.url.lastPathComponent
+                while name.utf8.count > 220 { name.removeLast() }
+                let dest = folder.appendingPathComponent("\(index + 1) - \(name)")
+                let bytes = Data(draft.text.utf8)
+                try bytes.write(to: dest, options: .withoutOverwriting)
+                guard try Data(contentsOf: dest) == bytes else { throw CocoaError(.fileWriteUnknown) }
+            }
+            buffer.pending.removeAll()
+            buffer.work?.cancel()
+            buffer.work = nil
+            buffer.onState?(true)
+            return folder
         }
     }
 
@@ -91,21 +114,11 @@ public enum StageEdit {
         return textExtensions.contains(url.pathExtension.lowercased())
     }
 
-    private static func preferredTextURL(in item: Item) -> URL? {
-        if let part = item.parts.first(where: { isListedText($0.url) }) {
-            return part.url
-        }
-        if let part = item.parts.first, isListedText(part.url) {
-            return part.url
-        }
-        return nil
-    }
-
     private static func ownedEditableFile(_ url: URL, inboxRoot: URL, jobsRoot: URL) -> URL? {
         guard isOwned(url, inboxRoot: inboxRoot, jobsRoot: jobsRoot) else { return nil }
         guard isListedText(url) else { return nil }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue == false else {
+        guard let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey, .linkCountKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, info.linkCount == 1, (info.fileSize ?? .max) <= maxBytes else {
             return nil
         }
         guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
@@ -121,9 +134,17 @@ public enum StageEdit {
     }
 
     private static func writePending() {
-        guard let pending = buffer.pending else { return }
-        buffer.pending = nil
-        try? write(pending.text, to: pending.url, inboxRoot: pending.inboxRoot, jobsRoot: pending.jobsRoot)
+        guard !buffer.pending.isEmpty else { return }
+        for pending in buffer.pending.values {
+            do {
+                try write(pending.text, to: pending.url, inboxRoot: pending.inboxRoot, jobsRoot: pending.jobsRoot)
+                buffer.pending[pending.url] = nil
+            } catch {
+                // Keep this draft even if the user switches editors before retrying.
+                continue
+            }
+        }
+        buffer.onState?(buffer.pending.isEmpty)
     }
 
     private struct Pending {
@@ -135,7 +156,8 @@ public enum StageEdit {
 
     private final class Buffer: @unchecked Sendable {
         let queue = DispatchQueue(label: "local.dropagent.stage-edit")
-        var pending: Pending?
+        var pending: [URL: Pending] = [:]
+        var onState: (@Sendable (Bool) -> Void)?
         var work: DispatchWorkItem?
     }
 

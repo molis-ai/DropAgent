@@ -14,6 +14,7 @@ public enum PageTitle {
     public static func cleaned(_ title: String) -> String {
         var text = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let suffixes = [
+            " - Google Chrome for Testing",
             " - Google Chrome",
             " — Google Chrome",
             " - Microsoft Edge",

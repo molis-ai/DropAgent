@@ -11,9 +11,10 @@ final class EdgeDropController {
     private let onDragAwayFromPanel: () -> Void
 
     private var window: NSWindow?
-    private var catcherArmed = false
+    private(set) var catcherArmed = false
     private var didAdmit = false
     private var snapshot: ClipboardPayload = .empty
+    private var snapshotChange: Int?
     private var hideWork: DispatchWorkItem?
     private var dragWatchdog: DispatchWorkItem?
     private var revealWork: DispatchWorkItem?
@@ -76,7 +77,8 @@ final class EdgeDropController {
         panel.contentView = view
         panel.orderOut(nil)
         window = panel
-        consumedChangeCount = EdgePlacement.consumeDragPasteboard(clearCargo: true)
+        // Record the current generation. Only the drag source owns its contents.
+        consumedChangeCount = session.dragBoard.changeCount
     }
 
     func handleDrag(type: NSEvent.EventType, at mouse: NSPoint = NSEvent.mouseLocation, now: Date = Date()) {
@@ -85,7 +87,7 @@ final class EdgeDropController {
             hideWork = nil
             // Validate new drags once. Finder can temporarily empty the shared board
             // while a recognized drag is still moving; release ends that drag.
-            guard dragOrigin != nil || EdgePlacement.dragPasteboardHasPayload(consumedChangeCount: consumedChangeCount) else {
+            guard dragOrigin != nil || EdgePlacement.dragPasteboardHasPayload(session.dragBoard, consumedChangeCount: consumedChangeCount) else {
                 if session.systemDragActive || catcherArmed {
                     session.finishExternalDrag()
                 }
@@ -103,9 +105,15 @@ final class EdgeDropController {
                 dragOrigin = mouse
                 dragStartedAt = now
             }
-            let live = ClipboardPayload.from(pasteboard: NSPasteboard(name: .drag))
-            if live != .empty {
-                snapshot = live
+            // Drag movement can arrive at display refresh rate. Decode an
+            // unchanged image or file list once and re-read on actual release.
+            let change = session.dragBoard.changeCount
+            if snapshotChange != change {
+                let live = ClipboardPayload.from(pasteboard: session.dragBoard)
+                if live != .empty {
+                    snapshot = live
+                    snapshotChange = change
+                }
             }
             armRevealTimer()
             updateWheel(at: mouse, now: now)
@@ -121,9 +129,8 @@ final class EdgeDropController {
         dragWatchdog = nil
         revealWork?.cancel()
         revealWork = nil
-        let hadCargo = dragOrigin != nil || snapshot != .empty || revealed
-        let shouldClear = didAdmit && hadCargo
         snapshot = .empty
+        snapshotChange = nil
         dragOrigin = nil
         dragStartedAt = nil
         revealed = false
@@ -131,7 +138,7 @@ final class EdgeDropController {
         center = nil
         lastMouse = nil
         didAdmit = false
-        consumedChangeCount = EdgePlacement.consumeDragPasteboard(clearCargo: shouldClear)
+        consumedChangeCount = session.dragBoard.changeCount
         concealWheel()
         session.panelDropOffered = false
         window?.alphaValue = 1
@@ -197,7 +204,7 @@ final class EdgeDropController {
         revealWork = nil
         if WheelRelease.panelTakesDrop(overPanel: isOverPanel(mouse), wheelOwnsDrop: wheelOwns(mouse)) {
             if session.isExternalPanelDrop {
-                let live = ClipboardPayload.from(pasteboard: NSPasteboard(name: .drag))
+                let live = ClipboardPayload.from(pasteboard: session.dragBoard)
                 let payload = WheelRelease.admitPayload(live: live, snapshot: snapshot)
                 if payload != .empty {
                     admit(payload, action: .shelf)
@@ -210,7 +217,7 @@ final class EdgeDropController {
         if catcherArmed, let center, case .slice(let index) = EdgePlacement.band(mouse: mouse, center: center) {
             let slices = WheelLayout.slices(hasAgent: session.hasAgent, hasRecipe: session.hasRecipe)
             if slices.indices.contains(index), slices[index].enabled {
-                let live = ClipboardPayload.from(pasteboard: NSPasteboard(name: .drag))
+                let live = ClipboardPayload.from(pasteboard: session.dragBoard)
                 let payload = WheelRelease.admitPayload(live: live, snapshot: snapshot)
                 if payload != .empty {
                     admit(payload, action: slices[index].action)
@@ -231,7 +238,7 @@ final class EdgeDropController {
             guard let self else { return }
             self.revealWork = nil
             guard self.revealed == false, self.dismissed == false else { return }
-            guard self.session.systemDragActive || EdgePlacement.dragPasteboardHasPayload(consumedChangeCount: self.consumedChangeCount) else { return }
+            guard self.session.systemDragActive || EdgePlacement.dragPasteboardHasPayload(self.session.dragBoard, consumedChangeCount: self.consumedChangeCount) else { return }
             self.updateWheel(at: NSEvent.mouseLocation)
         }
         revealWork = work
@@ -257,7 +264,7 @@ final class EdgeDropController {
     }
 
     private func noteExternalDrag(at mouse: NSPoint) {
-        if session.isShelfDrag || session.clipDragging || PasteboardService.isShelfDrag() { return }
+        if session.isShelfDrag || session.clipDragging || PasteboardService.isShelfDrag(session.dragBoard) { return }
         session.beginExternalDrag()
     }
 
@@ -291,6 +298,7 @@ final class EdgeDropController {
         if window.frame.equalTo(frame) == false {
             window.setFrame(frame, display: true)
         }
+        guard !DropAgentPaths.offscreen else { return }
         if window.isVisible == false {
             let reduce = skipWheelMotion
             window.alphaValue = reduce ? 1 : 0

@@ -36,8 +36,8 @@ struct ComposerField: NSViewRepresentable {
         if nsView.stringValue != text && composing == false {
             nsView.stringValue = text
         }
-        nsView.isEnabled = enabled
-        nsView.isEditable = enabled
+        if nsView.isEnabled != enabled { nsView.isEnabled = enabled }
+        if nsView.isEditable != enabled { nsView.isEditable = enabled }
         applyChrome(nsView)
         (nsView as? ComposerTextField)?.focusRequested = focused && enabled
     }
@@ -73,11 +73,17 @@ struct ComposerField: NSViewRepresentable {
         }
 
         func controlTextDidBeginEditing(_ obj: Notification) {
-            focused.wrappedValue = true
+            if !focused.wrappedValue { focused.wrappedValue = true }
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
-            focused.wrappedValue = false
+            // Disabling the control can end editing inside updateNSView.
+            // Publish the change only after AppKit has completed the transition.
+            guard let field = obj.object as? NSTextField else { return }
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, field.currentEditor() == nil, self.focused.wrappedValue else { return }
+                self.focused.wrappedValue = false
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -102,8 +108,10 @@ private final class ComposerTextField: NSTextField {
     private func requestFocusIfNeeded() {
         guard focusRequested, window != nil, currentEditor() == nil else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.focusRequested, self.currentEditor() == nil else { return }
-            self.window?.makeFirstResponder(self)
+            guard let self, self.focusRequested, self.isEnabled, !self.isHiddenOrHasHiddenAncestor,
+                  let window = self.window, window.isVisible, window.isKeyWindow,
+                  self.currentEditor() == nil else { return }
+            window.makeFirstResponder(self)
         }
     }
 

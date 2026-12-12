@@ -26,7 +26,8 @@ public struct BrowserFront: Equatable, Sendable {
             switch bundleID.lowercased() {
             case "com.apple.safari":
                 return .safari
-            case "com.google.chrome", "com.google.chrome.canary", "com.google.chrome.beta", "com.google.chrome.dev":
+            case "com.google.chrome", "com.google.chrome.canary", "com.google.chrome.beta", "com.google.chrome.dev",
+                 "com.google.chrome.for.testing", "org.chromium.chromium":
                 return .chrome
             case "com.microsoft.edgemac":
                 return .edge

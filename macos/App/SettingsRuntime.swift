@@ -7,7 +7,31 @@ struct SettingsRuntime: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SettingsForm.sectionTitle(Copy.t("Runtime", "Runtime"))
+            HStack {
+                SettingsForm.sectionTitle(Copy.t("执行器", "Runtime"))
+                Spacer()
+                if session.probingRuntime { ProgressView().controlSize(.small) }
+                Button(Copy.t("重新检测", "Check again")) {
+                    session.refreshPresence(force: true, refreshHelp: true)
+                }
+                .buttonStyle(QuietButtonStyle(subtle: true))
+                .disabled(session.probingRuntime || session.machineBusy)
+                .accessibilityIdentifier("settings-runtime-refresh")
+            }
+            if session.tuiProcessRunning {
+                HStack {
+                    Text(session.activeTerminalMessage).font(.system(size: 12)).foregroundStyle(Palette.muted)
+                    Spacer()
+                    Button(Copy.t("结束会话…", "End session…")) { session.confirmTerminalEnd = true }
+                        .buttonStyle(QuietButtonStyle(danger: true))
+                        .disabled(session.preparingTUI || session.pendingTUI != nil)
+                }
+            }
+            if session.hasAgent && !session.hasRecipe && !session.probingRuntime {
+                Text(session.recipeUnavailableText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(session.helpUnavailable ? Palette.warning : Palette.muted)
+            }
             Text(Copy.t(
                 "有画面的进内嵌终端。纯 CLI 会在默认 shell 里发出一条普通命令。",
                 "TUI tools open in the panel terminal. Plain CLIs are sent as a normal shell command."
@@ -39,6 +63,7 @@ struct SettingsRuntime: View {
                         .buttonStyle(QuietButtonStyle(danger: true, expand: true))
                     }
                     .frame(height: 30)
+                    .disabled(session.tuiProcessRunning)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -65,6 +90,7 @@ struct SettingsRuntime: View {
                 .buttonStyle(QuietButtonStyle())
                 .accessibilityIdentifier("settings-add-runtime-command")
             }
+            .disabled(session.tuiProcessRunning)
             if let commandError {
                 Text(commandError)
                     .font(.system(size: 11))
@@ -75,13 +101,15 @@ struct SettingsRuntime: View {
             }
             .buttonStyle(QuietButtonStyle(expand: true))
             .accessibilityIdentifier("settings-add-runtime")
+            .disabled(session.tuiProcessRunning)
         }
     }
 
     private func addCommand() {
-        commandError = session.addRuntimeCommand(commandDraft)
-        if commandError == nil {
-            commandDraft = ""
+        let text = commandDraft
+        Task {
+            commandError = await session.addRuntimeCommand(text)
+            if commandError == nil && text == commandDraft { commandDraft = "" }
         }
     }
 }

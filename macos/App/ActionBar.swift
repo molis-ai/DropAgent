@@ -53,6 +53,18 @@ struct ShortcutDraft: Equatable {
     var name: String
     var kinds: Set<ItemKind>
     var prompt: String
+    var attemptedSave = false
+
+    var missingField: String? {
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Copy.t("请填写动作名称。", "Enter an action name.")
+        }
+        if kinds.isEmpty { return Copy.t("请至少选择一种材料类型。", "Choose at least one material type.") }
+        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Copy.t("请填写执行指令。", "Enter instructions for this action.")
+        }
+        return nil
+    }
 
     static func blank(matching: [ItemKind] = []) -> ShortcutDraft {
         ShortcutDraft(

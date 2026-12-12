@@ -8,140 +8,46 @@ public protocol CodexExecuting: Sendable {
 }
 
 public final class CodexCLI: CodexExecuting, @unchecked Sendable {
-    private let running = OSAllocatedUnfairLock<Process?>(initialState: nil)
+    private let runner: AgentProcess
+    private let capabilities = OSAllocatedUnfairLock<[String: (Date?, Bool)]>(initialState: [:])
 
-    public init() {}
+    public init(timeout: TimeInterval = 300) { runner = AgentProcess(timeout: timeout) }
 
-    public func cancel() {
-        running.withLock { $0?.terminate() }
-    }
+    public func cancel() { runner.cancel() }
 
     public func supportsWorkspaceSandbox(at executable: URL) -> Bool {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = ["exec", "--help"]
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = out
-        do {
-            try process.run()
-        } catch {
-            return false
-        }
-        let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            process.waitUntilExit()
-            finished.signal()
-        }
-        if finished.wait(timeout: .now() + 3) == .timedOut {
-            process.terminate()
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            return false
-        }
-        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        return text.contains("--sandbox") && text.contains("workspace-write")
+        let stamp = try? executable.resolvingSymlinksInPath().resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        if let cached = capabilities.withLock({ $0[executable.path] }), cached.0 == stamp { return cached.1 }
+        let text = AgentProcess.help(at: executable, arguments: ["exec", "--help"])
+        let supported = HeadlessCLI.containsFlag(text, "--sandbox") && text.contains("workspace-write")
+        if !text.isEmpty { capabilities.withLock { $0[executable.path] = (stamp, supported) } }
+        return supported
     }
 
     public func exec(executable: URL, request: AgentRunRequest, onEvent: (@Sendable (AgentEvent) -> Void)?) async throws -> AgentRunResult {
-        let prompt = String(decoding: try Data(contentsOf: request.promptFile), as: UTF8.self)
-        let arguments = CodexCLI.execArguments(request: request, prompt: prompt)
-
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        process.currentDirectoryURL = request.workdir
-        process.environment = CodexCLI.recipeEnvironment(executable: executable)
-        let out = Pipe()
-        let err = Pipe()
-        process.standardOutput = out
-        process.standardError = err
-
-        let collected = OSAllocatedUnfairLock<[AgentEvent]>(initialState: [])
-        let leftover = OSAllocatedUnfairLock<Data>(initialState: Data())
-        let stdoutHandle = out.fileHandleForReading
-        stdoutHandle.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
-            leftover.withLock { buffer in
-                buffer.append(chunk)
-                while let range = buffer.firstRange(of: Data([0x0A])) {
-                    let line = Data(buffer[..<range.lowerBound])
-                    buffer.removeSubrange(..<range.upperBound)
-                    if let event = CodexJSONL.event(from: line) {
-                        collected.withLock { $0.append(event) }
-                        onEvent?(event)
-                    }
-                }
+        let prompt = try String(contentsOf: request.promptFile, encoding: .utf8)
+        let events = OSAllocatedUnfairLock<[AgentEvent]>(initialState: [])
+        let result = try await runner.run(
+            executable: executable, arguments: Self.execArguments(request: request, prompt: prompt),
+            cwd: request.workdir, environment: Self.recipeEnvironment(executable: executable)
+        ) { line in
+            guard let event = CodexJSONL.event(from: line) else { return }
+            let changed = events.withLock { items in
+                guard items.last != event else { return false }
+                if items.count == 256 { items.removeFirst() }
+                items.append(event)
+                return true
             }
+            if changed { onEvent?(event) }
         }
-
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AgentRunResult, Error>) in
-                let resumed = OSAllocatedUnfairLock(initialState: false)
-                @Sendable func finish(_ result: Result<AgentRunResult, Error>) {
-                    guard resumed.withLock({ taken in
-                        if taken { return false }
-                        taken = true
-                        return true
-                    }) else { return }
-                    continuation.resume(with: result)
-                }
-                process.terminationHandler = { finished in
-                    stdoutHandle.readabilityHandler = nil
-                    self.running.withLock { current in
-                        if current === process { current = nil }
-                    }
-                    leftover.withLock { buffer in
-                        let tail = stdoutHandle.readDataToEndOfFile()
-                        if !tail.isEmpty { buffer.append(tail) }
-                        if !buffer.isEmpty, let event = CodexJSONL.event(from: buffer) {
-                            collected.withLock { $0.append(event) }
-                            onEvent?(event)
-                        }
-                    }
-                    let stderr = err.fileHandleForReading.readDataToEndOfFile()
-                    for extra in CodexJSONL.events(from: String(decoding: stderr, as: UTF8.self)) {
-                        collected.withLock { $0.append(extra) }
-                        onEvent?(extra)
-                    }
-                    let events = collected.withLock { $0 }
-                    let last: String
-                    if let existing = try? String(contentsOf: request.outputFile, encoding: .utf8) {
-                        last = existing
-                    } else {
-                        last = events.last?.message ?? ""
-                        try? last.write(to: request.outputFile, atomically: true, encoding: .utf8)
-                    }
-                    if finished.terminationReason == .uncaughtSignal {
-                        finish(.failure(AgentError.cancelled))
-                        return
-                    }
-                    if finished.terminationStatus != 0 && last.isEmpty {
-                        finish(.failure(AgentError.failed(finished.terminationStatus)))
-                        return
-                    }
-                    finish(.success(AgentRunResult(
-                        exitCode: finished.terminationStatus,
-                        events: events,
-                        lastMessage: last
-                    )))
-                }
-                self.running.withLock { $0 = process }
-                do {
-                    try process.run()
-                } catch {
-                    stdoutHandle.readabilityHandler = nil
-                    self.running.withLock { current in
-                        if current === process { current = nil }
-                    }
-                    finish(.failure(error))
-                }
-            }
-        } onCancel: {
-            process.terminate()
+        guard result.status == 0 else {
+            let message = PrintCLI.failureMessage(status: result.status, stderr: result.stderr, stdout: result.stdout)
+            onEvent?(AgentEvent(message: message))
+            throw AgentError.failed(result.status)
         }
+        // Events describe progress only. Never manufacture a deliverable from one.
+        let last = AgentProcess.answerFile(request.outputFile) ?? ""
+        return AgentRunResult(exitCode: result.status, events: events.withLock { $0 }, lastMessage: last)
     }
 
     public static func recipeEnvironment(executable: URL) -> [String: String] {

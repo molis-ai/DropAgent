@@ -2,13 +2,24 @@ import Foundation
 import os
 
 public final class AgentService: AgentRunning, @unchecked Sendable {
+    public typealias PrepareHome = @Sendable (AgentPresence, URL, URL) throws -> Void
+    private let prepareHome: PrepareHome?
     private let runner: CodexExecuting
     private let printCLI: PrintCLI
     private let fileManager: FileManager
     private let pathEnvironment: String
     private let home: URL
-    private let helpByPath = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
-    public var settings: AgentSettings
+    private struct Help {
+        var stamp: Date?
+        var text: String
+        var checked: TimeInterval
+    }
+    private let helpByPath = OSAllocatedUnfairLock<[String: Help]>(initialState: [:])
+    private let storedSettings: OSAllocatedUnfairLock<AgentSettings>
+    public var settings: AgentSettings {
+        get { storedSettings.withLock { $0 } }
+        set { storedSettings.withLock { $0 = newValue } }
+    }
 
     public init(
         runner: CodexExecuting,
@@ -16,11 +27,13 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
         settings: AgentSettings = AgentSettings(),
         fileManager: FileManager = .default,
         pathEnvironment: String? = nil,
-        home: URL? = nil
+        home: URL? = nil,
+        prepareHome: PrepareHome? = nil
     ) {
+        self.prepareHome = prepareHome
         self.runner = runner
         self.printCLI = printCLI
-        self.settings = settings
+        self.storedSettings = OSAllocatedUnfairLock(initialState: settings)
         self.fileManager = fileManager
         self.pathEnvironment = pathEnvironment ?? ProcessInfo.processInfo.environment["PATH"] ?? ""
         self.home = home ?? FileManager.default.homeDirectoryForCurrentUser
@@ -31,9 +44,12 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
     }
 
     public func recipePresence(settings: AgentSettings) -> AgentPresence {
-        let tui = tuiPresence(settings: settings)
+        recipePresence(for: tuiPresence(settings: settings))
+    }
+
+    private func recipePresence(for tui: AgentPresence, help suppliedHelp: String? = nil) -> AgentPresence {
         guard let path = tui.executable else { return .none }
-        let help = helpText(at: path)
+        let help = suppliedHelp ?? helpText(at: path)
         guard HeadlessCLI.canRunJob(presence: tui, help: help) else { return .none }
         let isolation: IsolationGrade
         if tui.engine == .codex {
@@ -46,7 +62,21 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
 
     public func tuiPresence(settings: AgentSettings) -> AgentPresence {
         let merged = merge(settings)
-        let installed = installedEngines(settings: merged)
+        return selectedRuntime(settings: merged, installed: installedEngines(settings: merged))
+    }
+
+    public func probe(settings: AgentSettings, refreshHelp: Bool = false)
+        -> (installed: [AgentPresence], tui: AgentPresence, recipe: AgentPresence, helpUnavailable: Bool) {
+        if refreshHelp { helpByPath.withLock { $0.removeAll() } }
+        let found = installedEngines(settings: settings)
+        let tui = selectedRuntime(settings: settings, installed: found)
+        guard let path = tui.executable else { return (found, tui, .none, false) }
+        let help = helpText(at: path, manualRetry: refreshHelp)
+        let recipe = recipePresence(for: tui, help: help)
+        return (found, tui, recipe, help.isEmpty && recipe.executable == nil)
+    }
+
+    private func selectedRuntime(settings merged: AgentSettings, installed: [AgentPresence]) -> AgentPresence {
         if let id = merged.selectedCustomID {
             return installed.first { $0.runtimeKey == "custom:\(id)" } ?? .none
         }
@@ -97,17 +127,25 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
 
     public func run(_ request: AgentRunRequest, onEvent: (@Sendable (AgentEvent) -> Void)?) async throws -> AgentRunResult {
         let presence = recipePresence(settings: settings)
+        if let runtime = request.runtime, runtime != presence { throw AgentError.runtimeChanged }
         guard let path = presence.executable else { throw AgentError.notFound }
         let help = helpText(at: path)
         if presence.engine == .codex {
             return try await runner.exec(executable: path, request: request, onEvent: onEvent)
         }
         let arguments = HeadlessCLI.arguments(presence: presence, help: help, request: request, prompt: String(decoding: try Data(contentsOf: request.promptFile), as: UTF8.self))
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("dropagent-run-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: home) }
+        try prepareHome?(presence, home, request.workdir)
+        let environment = InteractiveLaunch.isolatedEnvironment(executable: path, engine: presence.engine, home: home)
         return try await printCLI.run(
             executable: path,
             arguments: arguments,
             request: request,
-            onEvent: onEvent
+            onEvent: onEvent,
+            environment: environment
         )
     }
 
@@ -126,13 +164,15 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
         printCLI.cancel()
     }
 
-    private func helpText(at url: URL) -> String {
-        helpByPath.withLock { cache in
-            if let cached = cache[url.path] { return cached }
-            let text = HeadlessCLI.readHelp(at: url)
-            cache[url.path] = text
-            return text
-        }
+    private func helpText(at url: URL, manualRetry: Bool = false) -> String {
+        let stamp = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = helpByPath.withLock({ $0[url.path] }), cached.stamp == stamp,
+           !(manualRetry && cached.text.isEmpty),
+           now - cached.checked < (cached.text.isEmpty ? 5 : 300) { return cached.text }
+        let text = HeadlessCLI.readHelp(at: url, manualRetry: manualRetry)
+        helpByPath.withLock { $0[url.path] = Help(stamp: stamp, text: text, checked: ProcessInfo.processInfo.systemUptime) }
+        return text
     }
 
     public static func candidates(settings: AgentSettings, pathEnvironment: String, home: URL) -> [URL] {
@@ -223,7 +263,7 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
             home: home
         )
         guard let path = candidates.first(where: { url in
-            guard fileManager.isExecutableFile(atPath: url.path) else { return false }
+            guard fileManager.isExecutableFile(atPath: url.path), !url.hasDirectoryPath else { return false }
             if engine == .cursor, url.lastPathComponent == "agent" {
                 return AgentEngine.identified(
                     binaryName: url.lastPathComponent,

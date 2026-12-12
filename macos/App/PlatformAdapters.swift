@@ -4,12 +4,6 @@ import Foundation
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct SystemClipboard: ClipboardReading {
-    func read() -> ClipboardPayload {
-        ClipboardPayload.from(pasteboard: .general)
-    }
-}
-
 enum IncomingDrop {
     static let contentTypes: [UTType] = [
         .fileURL,

@@ -6,6 +6,12 @@ struct SettingsWorkspace: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsForm.sectionTitle(Copy.t("默认工作区", "Workspace"))
+            SettingsForm.toggleRow(
+                title: Copy.t("记录剪贴板并暂存复制的文件", "Save clipboard history and stage copied files"),
+                caption: Copy.t("暂停后保留已有记录，仍可手动粘贴。", "Pausing keeps existing history. You can still paste manually."),
+                isOn: session.prefs.observeClipboard,
+                identifier: "settings-clipboard"
+            ) { session.setClipboardObservation($0) }
             SettingsForm.pathRow(
                 title: Copy.t("写入区域", "Incoming files"),
                 caption: Copy.t(

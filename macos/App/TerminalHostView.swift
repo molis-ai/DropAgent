@@ -1,4 +1,5 @@
 import AppKit
+import DropAgentShelf
 import SwiftTerm
 import SwiftUI
 
@@ -21,7 +22,13 @@ struct TerminalHostView: NSViewRepresentable {
         context.coordinator.session = session
         context.coordinator.view = nsView
         context.coordinator.paintIdleWell(nsView)
-        context.coordinator.consumePending()
+        if session.pendingTUI != nil {
+            DispatchQueue.main.async { [weak coordinator = context.coordinator] in coordinator?.consumePending() }
+        }
+    }
+
+    static func dismantleNSView(_ view: LocalProcessTerminalView, coordinator: Coordinator) {
+        MainActor.assumeIsolated { coordinator.stop() }
     }
 
     static func paintChrome(_ view: LocalProcessTerminalView) {
@@ -39,13 +46,33 @@ struct TerminalHostView: NSViewRepresentable {
         var session: AppSession
         weak var view: LocalProcessTerminalView?
         private var started = false
-        private var epoch = UUID()
+        private var launch: (time: TimeInterval, note: String, ids: [ItemID])?
+        private let epoch: UUID
+        private var feedWork: DispatchWorkItem?
         private var lastIdleFill = CGSize.zero
         private var lastDark: Bool?
         private var previewFed = false
         private var revealWork: DispatchWorkItem?
 
-        init(session: AppSession) { self.session = session }
+        init(session: AppSession) {
+            self.session = session
+            self.epoch = session.tuiEpoch
+        }
+
+        func stop() {
+            feedWork?.cancel()
+            revealWork?.cancel()
+            view?.processDelegate = nil
+            launch = nil
+            if started, let process = view?.process, process.running {
+                let pid = process.shellPid
+                let ownsGroup = pid > 1 && pid != getpgrp() && getpgid(pid) == pid
+                view?.terminate()
+                session.reapTerminal(pid: pid, ownsGroup: ownsGroup)
+            }
+            started = false
+            view = nil
+        }
 
         func paintIdleWell(_ view: LocalProcessTerminalView) {
             TerminalHostView.paintChrome(view)
@@ -77,26 +104,14 @@ struct TerminalHostView: NSViewRepresentable {
         }
 
         func consumePending() {
-            if epoch != session.tuiEpoch {
-                epoch = session.tuiEpoch
-                if started {
-                    view?.terminate()
-                }
-                started = false
-                lastIdleFill = .zero
-                lastDark = nil
-                previewFed = false
-                revealWork?.cancel()
-                revealWork = nil
-                session.ptyLive = false
-            }
-            guard let prepared = session.pendingTUI, let view else { return }
-            session.pendingTUI = nil
+            guard epoch == session.tuiEpoch, feedWork == nil,
+                  let prepared = session.pendingTUI, let view else { return }
             if !started {
                 guard FileManager.default.isExecutableFile(atPath: prepared.session.executable.path) else {
                     session.failTUILaunch(itemIDs: prepared.itemIDs)
                     return
                 }
+                launch = (ProcessInfo.processInfo.systemUptime, session.pendingNote, prepared.itemIDs)
                 view.startProcess(
                     executable: prepared.session.executable.path,
                     args: prepared.session.arguments,
@@ -104,6 +119,11 @@ struct TerminalHostView: NSViewRepresentable {
                     execName: prepared.session.executable.lastPathComponent,
                     currentDirectory: prepared.cwd.path
                 )
+                guard view.process?.running == true else {
+                    session.failTUILaunch(itemIDs: prepared.itemIDs)
+                    return
+                }
+                session.onStopTerminal = { [weak self] in self?.stop() }
                 started = true
                 lastIdleFill = .zero
                 lastDark = Palette.isDark
@@ -112,21 +132,45 @@ struct TerminalHostView: NSViewRepresentable {
                 session.tuiProcessRunning = true
                 session.ptyLive = false
                 scheduleReveal()
-                view.window?.makeKeyAndOrderFront(nil)
-                view.window?.makeFirstResponder(view)
+                if session.otherOpen, session.aiTab == .tty,
+                   let window = view.window, window.isVisible, window.isKeyWindow {
+                    window.makeFirstResponder(view)
+                }
                 if prepared.feedOnLaunch {
                     feedInjection(prepared.injection, to: view, delay: 0.4)
+                } else {
+                    session.pendingTUI = nil
+                    session.pendingNote = ""
                 }
                 return
             }
+            launch = nil
             feedInjection(prepared.injection, to: view, delay: 0.2)
         }
 
         private func feedInjection(_ text: String, to view: LocalProcessTerminalView, delay: TimeInterval) {
-            let injection = text.hasSuffix("\r") ? text : text + "\r"
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak view] in
-                view?.send(txt: injection)
+            let injection: String
+            if session.presence.engine == .codex {
+                // Submit the complete follow-up as a single paste, including newlines.
+                let note = text.replacingOccurrences(of: "\u{1B}", with: "").trimmingCharacters(in: .newlines)
+                injection = "\u{1B}[200~" + note + "\u{1B}[201~\r"
+            } else {
+                injection = text.hasSuffix("\r") ? text : text + "\r"
             }
+            let work = DispatchWorkItem { [weak self, weak view] in
+                guard let self, let view, self.view === view, self.epoch == self.session.tuiEpoch,
+                      self.started, let pending = self.session.pendingTUI else { return }
+                self.feedWork = nil
+                guard view.process?.running == true else {
+                    self.session.failTUILaunch(itemIDs: pending.itemIDs)
+                    return
+                }
+                view.send(txt: injection)
+                self.session.pendingTUI = nil
+                self.session.pendingNote = ""
+            }
+            feedWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
         }
 
         func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
@@ -139,13 +183,31 @@ struct TerminalHostView: NSViewRepresentable {
         func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
 
         func processTerminated(source: TerminalView, exitCode: Int32?) {
+            guard epoch == session.tuiEpoch, source === view else { return }
+            feedWork?.cancel()
+            feedWork = nil
+            session.onStopTerminal = nil
             started = false
             lastIdleFill = .zero
             lastDark = nil
             previewFed = false
             revealWork?.cancel()
             revealWork = nil
-            session.tuiProcessExited()
+            defer { launch = nil }
+            if let pending = session.pendingTUI {
+                session.failTUILaunch(itemIDs: pending.itemIDs)
+            } else {
+                if exitCode != 0 {
+                    // An executable can start successfully, then immediately
+                    // reject its arguments. Leave the draft available to retry.
+                    if let launch, ProcessInfo.processInfo.systemUptime - launch.time < 5 {
+                        if session.promptText.isEmpty { session.promptText = launch.note }
+                        session.tui.revertSend(itemIDs: launch.ids)
+                    }
+                    session.errorText = Copy.t("终端已退出。检查登录和命令后重新发送。", "The terminal exited. Check sign-in and command, then resend.")
+                }
+                session.tuiProcessExited()
+            }
         }
 
         private var isPreview: Bool {

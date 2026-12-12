@@ -5,37 +5,19 @@ import Foundation
 
 extension AppSession {
     func chooseRecipe(_ recipe: RecipeID) {
+        guard !jobInFlight, flushStageEdit() else { return }
         stopStageEdit()
         onPanelInteraction?()
         otherOpen = false
         actionBarEditing = false
         shortcutDraft = nil
-        // A new confirmation replaces the previous draft, even after switching inputs.
-        // Otherwise a later multi-selection can silently run two different drafts as one.
-        for item in shelf.items() where item.status == .confirm {
-            try? shelf.patch(id: item.id) { live in
-                live.status = .idle
-                live.recipe = nil
-            }
-        }
         paneFocus = .input
         if guidedSample == nil { dismissFirstActionHint() }
-        let spec = RecipeCatalog.spec(recipe)
-        var skipped = 0
-        for item in selectedItems where item.status == .idle || item.status == .confirm || item.status == .failed || item.status == .sent {
-            guard spec.acceptedKinds.contains(item.kind) else {
-                skipped += 1
-                continue
-            }
-            try? shelf.patch(id: item.id) { live in
-                live.recipe = recipe.fullTitle
-                live.status = .confirm
-            }
-        }
+        let skipped = prepareConfirmation(recipe.fullTitle, kinds: RecipeCatalog.spec(recipe).acceptedKinds)
         if skipped > 0 {
             errorText = Copy.t(
-                "有 \(skipped) 项不能用「\(recipe.shortTitle)」",
-                "\(skipped) items cannot use “\(recipe.shortTitle)”"
+                "有 \(skipped) 项不能用「\(Copy.recipeShort(recipe))」",
+                "\(skipped) items cannot use “\(Copy.recipeShort(recipe))”"
             )
         }
         aiTab = .work
@@ -48,131 +30,162 @@ extension AppSession {
         refresh()
     }
 
-    func clearConfirmDrafts(keeping: Set<ItemID> = []) {
-        for item in shelf.items() where item.status == .confirm && keeping.contains(item.id) == false {
-            try? shelf.patch(id: item.id) { live in
-                live.status = .idle
-                live.recipe = nil
-            }
+    func prepareConfirmation(_ recipe: String, kinds: Set<ItemKind>) -> Int {
+        let ids = Set(recipeBatch.filter { kinds.contains($0.kind) }.map(\.id))
+        let skipped = selectedItems.count - ids.count
+        guard skipped == 0, ids.count >= (RecipeID.fromStored(recipe)?.minimumCount ?? 1) else {
+            clearConfirmDrafts()
+            return skipped
         }
+        shelf.updateConfirmations(ids, recipe: recipe)
+        return 0
+    }
+
+    func clearConfirmDrafts(keeping: Set<ItemID> = []) {
+        shelf.updateConfirmations(keeping)
+    }
+
+    // Selection and the rows covered by a confirmation must describe the
+    // same batch. Never silently run on an older subset after a command-click.
+    var confirmedItems: [Item] {
+        guard paneFocus == .input else { return [] }
+        let batch = selectedItems
+        guard let stored = batch.first?.recipe, let recipe = RecipeID.fromStored(stored),
+              batch.count >= recipe.minimumCount,
+              batch.allSatisfy({ $0.status == .confirm && $0.recipe == stored }) else { return [] }
+        return batch
     }
 
     func syncConfirmDrafts() {
-        let keep: Set<ItemID> = paneFocus == .input ? Set(selectedItems.map(\.id)) : []
-        clearConfirmDrafts(keeping: keep)
+        clearConfirmDrafts(keeping: Set(confirmedItems.map(\.id)))
     }
 
     func confirmRun() async {
-        flushStageEdit()
-        let batch = selectedItems.filter { $0.status == .confirm }
-        guard let first = batch.first else { return }
-        if let action = shortcut(stored: first.recipe) {
-            if hasRecipe == false {
-                errorText = hasAgent
-                    ? Copy.t(
-                        "\(tuiTitle) 没有无界面执行入口。终端仍可发送给 \(tuiTitle)。",
-                        "\(tuiTitle) has no headless entry. You can still send to \(tuiTitle) in the terminal."
-                    )
-                    : Copy.t("未发现终端 Agent。", "No terminal agent found.")
-                return
-            }
-            guard runningItems.isEmpty, batch.allSatisfy({ $0.recipe == first.recipe }) else {
-                errorText = Copy.t("材料或任务状态已变化，请返回动作重新选择。", "The selection or job state changed. Go back and choose an action again.")
-                return
-            }
-            let previousResults = Set(shelf.results().map(\.id))
-            errorText = nil
-            do {
-                _ = try await job.start(
-                    itemIDs: batch.map(\.id),
-                    recipe: .shortcut,
-                    custom: customJobSpec(for: action, items: batch)
-                )
-                presentJobResult(sourceIDs: Set(batch.map(\.id)))
-            } catch AgentError.cancelled {
-                if paneFocus == .input, Set(selectedItems.map(\.id)) == Set(batch.map(\.id)) { aiTab = .work }
-            } catch {
-                errorText = human(error)
-                if shelf.results().contains(where: { !previousResults.contains($0.id) }) {
-                    presentJobResult(sourceIDs: Set(batch.map(\.id)))
-                }
-            }
+        guard !jobInFlight, runningItems.isEmpty, paneFocus == .input, flushStageEdit() else { return }
+        let batch = confirmedItems
+        guard let first = batch.first else {
+            syncConfirmDrafts()
             return
         }
-        guard let recipe = RecipeID.fromStored(first.recipe), recipe != .shortcut else {
+        if batch.contains(where: \.isAwaitingPage) {
+            errorText = human(JobError.pagePending)
             return
         }
-        if RecipeCatalog.spec(recipe).requiresAgent && hasRecipe == false {
-            errorText = hasAgent
-                ? Copy.t(
-                    "\(tuiTitle) 没有无界面执行入口。终端仍可发送给 \(tuiTitle)。",
-                    "\(tuiTitle) has no headless entry. You can still send to \(tuiTitle) in the terminal."
-                )
-                : Copy.t("未发现终端 Agent。", "No terminal agent found.")
+        let custom = shortcut(stored: first.recipe).map { customJobSpec(for: $0, items: batch) }
+        guard let recipe = custom != nil ? RecipeID.shortcut : RecipeID.fromStored(first.recipe),
+              recipe != .shortcut || custom != nil,
+              batch.count >= recipe.minimumCount else {
+            errorText = Copy.t("请重新选择材料和动作。", "Choose the materials and action again.")
             return
         }
-        guard runningItems.isEmpty, batch.count >= recipe.minimumCount,
-              batch.allSatisfy({ $0.recipe == first.recipe }) else {
-            errorText = Copy.t("材料或任务状态已变化，请返回动作重新选择。", "The selection or job state changed. Go back and choose an action again.")
+        if (custom != nil || RecipeCatalog.spec(recipe).requiresAgent) && !hasRecipe {
+            errorText = recipeUnavailableText
             return
         }
+        jobInFlight = true
+        defer { jobInFlight = false }
+        await runBatch(batch.map(\.id), recipe: recipe, custom: custom)
+    }
+
+    private func runBatch(_ ids: [ItemID], recipe: RecipeID, custom: CustomJobSpec? = nil) async {
         let previousResults = Set(shelf.results().map(\.id))
+        let sources = Set(ids)
         errorText = nil
+        let option = choiceID(for: recipe)
+        let runtime = jobRunner == nil ? recipePresence : nil
+        let operation = Task { [job] in
+            try await job.start(itemIDs: ids, recipe: recipe, optionID: option, custom: custom, expectedRuntime: runtime)
+        }
+        activeRun = operation
+        defer { activeRun = nil }
         do {
-            _ = try await job.start(itemIDs: batch.map(\.id), recipe: recipe, optionID: choiceID(for: recipe))
-            presentJobResult(sourceIDs: Set(batch.map(\.id)))
+            _ = try await operation.value
         } catch AgentError.cancelled {
-            if paneFocus == .input, Set(selectedItems.map(\.id)) == Set(batch.map(\.id)) { aiTab = .work }
+            refresh()
+            return
         } catch {
             errorText = human(error)
-            if shelf.results().contains(where: { !previousResults.contains($0.id) }) {
-                presentJobResult(sourceIDs: Set(batch.map(\.id)))
+        }
+        if let record = shelf.results().first(where: { !previousResults.contains($0.id) && Set($0.sourceItemIDs) == sources }) {
+            presentJobResult(sourceIDs: sources)
+            if let reason = record.failureReason {
+                // The focused result already shows the actionable reason and retry.
+                errorText = paneFocus == .result && selectedResultID == record.id ? nil : Copy.jobMessage(reason)
             }
+        } else {
+            refresh()
         }
     }
 
     func cancelRun() {
+        if waitingForPages != nil {
+            // The independent capture can still be used. A cancelled action must
+            // neither block a retry nor clear the next run when that capture ends.
+            waitingForPages = nil
+            jobInFlight = false
+            return
+        }
+        activeRun?.cancel()
         job.cancel()
     }
 
     func startWheelRecipe(ids: [ItemID], recipe: RecipeID) async {
-        flushStageEdit()
+        guard flushStageEdit() else { return }
+        guard !jobInFlight, runningItems.isEmpty else {
+            errorText = Copy.t("已有任务在运行。新材料已保留，请稍后选择动作。", "A job is running. Your new materials are on the shelf.")
+            return
+        }
         guard hasRecipe else {
             errorText = hasAgent
-                ? HotKeyCopy.missingJobLine(tuiTitle: tuiTitle)
+                ? recipeUnavailableText
                 : Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
             return
         }
         let spec = RecipeCatalog.spec(recipe)
+        let pages = ids.filter { shelf.item(id: $0)?.kind == .web }
+        let token = UUID()
+        waitingForPages = (token, Set(pages))
+        jobInFlight = true
+        var started = false
+        defer {
+            if started || waitingForPages?.token == token {
+                waitingForPages = nil
+                jobInFlight = false
+            }
+        }
+        for id in pages {
+            await pageTasks[id]?.value
+            guard waitingForPages?.token == token, !Task.isCancelled else { return }
+            guard let page = shelf.item(id: id), !page.isAwaitingPage,
+                  page.parts.contains(where: { $0.name == "page.md" }) else {
+                errorText = Copy.t("网页正文没有就绪，未自动执行。请检查材料后再试。", "The page body isn't ready. Review your materials before running the action.")
+                return
+            }
+        }
         let fitted = ids.filter { id in
             guard let item = shelf.item(id: id) else { return false }
             return spec.acceptedKinds.contains(item.kind)
         }
         if fitted.isEmpty {
             errorText = Copy.t(
-                "这份材料不能用「\(recipe.shortTitle)」",
-                "This item cannot use “\(recipe.shortTitle)”"
+                "这份材料不能用「\(Copy.recipeShort(recipe))」",
+                "This item cannot use “\(Copy.recipeShort(recipe))”"
             )
             return
         }
-        let previousResults = Set(shelf.results().map(\.id))
-        errorText = nil
-        do {
-            _ = try await job.start(itemIDs: fitted, recipe: recipe, optionID: choiceID(for: recipe))
-            presentJobResult(sourceIDs: Set(fitted))
-        } catch AgentError.cancelled {
+        guard fitted.count == ids.count else {
+            errorText = Copy.t("部分材料不适用或已移除，请重新选择。", "Some materials are incompatible or missing. Select again.")
             return
-        } catch {
-            errorText = human(error)
-            if shelf.results().contains(where: { !previousResults.contains($0.id) }) {
-                presentJobResult(sourceIDs: Set(fitted))
-            }
         }
+        started = true
+        waitingForPages = nil
+        await runBatch(fitted, recipe: recipe)
     }
 
     func presentJobResult(sourceIDs: Set<ItemID>) {
         // Completion must not replace another material, preview, or an open draft.
-        let followsJob = paneFocus == .input && aiTab == .work && !otherOpen
+        let followsJob = paneFocus == .input && aiTab == .work && !otherOpen && !settingsOpen
+            && !stageEditing && shortcutDraft == nil
             && Set(selectedItems.map(\.id)) == sourceIDs
         refresh()
         if followsJob {
@@ -185,8 +198,11 @@ extension AppSession {
         refresh()
         let newest = results.first { record in
             sourceIDs == nil || Set(record.sourceItemIDs) == sourceIDs
-        } ?? results.first
+        }
         guard let newest else { return }
+        if !matchesShelfQuery(newest.title) { spotlight.setText("") }
+        comparingResult = false
+        comparisonSourceID = nil
         selectedResultID = newest.id
         paneFocus = .result
     }

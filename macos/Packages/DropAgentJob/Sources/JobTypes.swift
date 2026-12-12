@@ -21,6 +21,8 @@ public enum JobError: Error, Equatable, Sendable {
     case notStartable
     case missingItem
     case missingOutput
+    case invalidJSON
+    case pagePending
 }
 
 public struct CustomJobSpec: Equatable, Sendable {

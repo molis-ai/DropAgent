@@ -45,14 +45,16 @@ PageAdmit.setupStatus / requestTrustIfNeeded / requestAutomation / privacyTarget
 | 文件夹 | folder | 目录本身（第一版按一个条目） |
 | `http(s)` / 可读 webloc / 整段网址（架子进货） | web | 立刻 `url.txt`，后台补 `page.md?` + `snapshot.png?` |
 | 同上，但轮盘「发给」（`capturePages: false`） | url | 只有链接，送给终端 |
-| 剪贴板纯文本（非整段 URL） | clip | 写入 Application Support 下的 clip 文件 |
+| 剪贴板纯文本（非整段 URL） | clip | 保留完整首尾空白，标题最多 160 个字符加省略号。正文与标题分开保存 |
 | 剪贴板图 | image | 写成 png |
 | 当前页 | web | Capture 产出的 url.txt + page.md? + snapshot.png? |
 
-文件复制进 DropAgent 自己的 `Inbox/` 再挂到 Item，避免源文件被用户立刻删掉导致条目空指。**Hash 仍对用户原路径做**（Job 模块）：Inbox 是工作副本，原件路径记在 `sourceURL`。
+普通文本须整段是单个有效 HTTP(S) 网址才能抓取。先排除内部空格、换行和控制字符，再解析 URL，禁止把链接后的笔记编码进请求。浏览器的专用标签和书签格式按声明取网址。读入原生 PNG 时保留原字节，其他图片再转为 PNG。
+
+文件复制进 DropAgent 自己的 `Inbox/` 再挂到 Item，避免源文件被用户立刻删掉导致条目空指。入架时记录复制所得的校验值。普通本地文件保留 `sourceURL` 用于任务结束时再次核对原件。临时拖放文件及再利用的结果不依赖外部路径。
 
 若原件在外置盘、已消失：admit 失败，不造空条目。
 
 ## 调用
 
-`Shelf.add`；架子上的 http(s) 先 `add` 一条 WEB stub，再 `captureDroppedPages` → `Capture.captureURL`。热键抓页仍 `admitCurrentPage` → `Capture.captureFrontBrowser()`。授权门禁与前台冻结走 `PageAdmit`，不让 App 直接 import Capture。就绪清单的 AX / 自动化状态也走 `PageAdmit`。轮盘「发给」传 `capturePages: false`。面板任意处进货走默认抓页。
+`Shelf.add`；架子上的 http(s) 先 `add` 一条 WEB stub，再 `captureDroppedPages` → `Capture.captureURL`。热键抓页仍 `admitCurrentPage` → `Capture.captureFrontBrowser()`。授权门禁与前台冻结走 `PageAdmit`，不让 App 直接 import Capture。就绪清单的 AX / 自动化状态也走 `PageAdmit`。轮盘「发给」传 `capturePages: false`。面板任意处进货走默认抓页。自动动作等正文落盘再执行，部分成功时由用户查看后决定。批量和大文件后台复制，不覆盖后来改变的选择。仅在拖放回调中有效的文件先存入本次中转目录，再建立独立副本并回收中转文件。

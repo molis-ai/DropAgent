@@ -68,7 +68,7 @@ public enum IsolationShown: String, Codable, Sendable {
     public var spokenFact: String? {
         switch self {
         case .workspace:
-            return "Workspace Sandbox：Agent 只能写任务工作区"
+            return "已请求 Workspace Sandbox，实际限制由执行器提供"
         case .unconfirmed:
             return "未确认工作区限制，仍在副本目录跑"
         case .tui:
@@ -91,7 +91,10 @@ public struct ItemPart: Codable, Equatable, Sendable {
     }
 }
 
-public struct Item: Codable, Equatable, Sendable {
+public struct Item: Codable, Equatable, Sendable, Identifiable {
+    public static let pendingPageEvent = "正在抓取"
+    public var isAwaitingPage: Bool { kind == .web && event == Self.pendingPageEvent }
+
     public var id: ItemID
     public var kind: ItemKind
     public var title: String

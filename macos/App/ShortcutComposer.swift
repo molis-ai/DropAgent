@@ -30,7 +30,7 @@ struct ShortcutComposer: View {
                 .font(.system(size: 12))
                 .padding(.horizontal, 8)
                 .frame(height: 28)
-                .background(Palette.panel)
+                .background(Palette.panel2)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .accessibilityIdentifier("shortcut-name")
             HStack(spacing: 6) {
@@ -52,24 +52,49 @@ struct ShortcutComposer: View {
                 .frame(minHeight: 64, maxHeight: 88)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Palette.panel)
+                .background(Palette.panel2)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    if draftBind.wrappedValue.prompt.isEmpty {
+                        Text(Copy.t("要如何处理材料？例如，列出付款日期和金额。", "What should the action do? For example, list payment dates and amounts."))
+                            .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 11).padding(.vertical, 7)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(Copy.t("执行指令", "Action instructions"))
                 .accessibilityIdentifier("shortcut-prompt")
-            HStack(spacing: 12) {
-                Button(action: session.saveShortcutDraft) {
-                    Text(Copy.t("保存", "Save"))
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .accessibilityIdentifier("shortcut-save")
-                Button(action: session.closeShortcutComposer) {
-                    Text(Copy.t("取消", "Cancel"))
-                }
-                .buttonStyle(QuietButtonStyle())
-                .accessibilityIdentifier("shortcut-cancel")
-                Spacer(minLength: 0)
-            }
+            if !inset { ShortcutComposerActions(session: session) }
         }
         .padding(.horizontal, inset ? 16 : 0)
-        .padding(.bottom, inset ? 10 : 4)
+        .padding(.top, inset ? 8 : 0)
+        .padding(.bottom, 4)
+    }
+}
+
+struct ShortcutComposerActions: View {
+    @ObservedObject var session: AppSession
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: session.saveShortcutDraft) {
+                Text(Copy.t("保存", "Save"))
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .background(AccessibleID(identifier: "visible-shortcut-save").accessibilityHidden(true))
+            .accessibilityIdentifier("shortcut-save")
+            Button(action: session.closeShortcutComposer) {
+                Text(Copy.t("取消", "Cancel"))
+            }
+            .buttonStyle(QuietButtonStyle())
+            .accessibilityIdentifier("shortcut-cancel")
+            if let draft = session.shortcutDraft, draft.attemptedSave, let hint = draft.missingField {
+                Text(hint)
+                    .font(.system(size: 11)).foregroundStyle(Palette.warning)
+                    .lineLimit(2).help(hint)
+                    .accessibilityIdentifier("shortcut-required-field")
+            }
+            Spacer(minLength: 0)
+        }
     }
 }

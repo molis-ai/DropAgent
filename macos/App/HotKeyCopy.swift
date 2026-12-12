@@ -4,8 +4,8 @@ import Foundation
 enum HotKeyCopy {
     static func missingJobLine(tuiTitle: String) -> String {
         Copy.t(
-            "\(tuiTitle) 没有无界面执行入口，动作不能跑。",
-            "\(tuiTitle) has no headless entry, so recipes cannot run."
+            "\(tuiTitle) 没有无界面执行入口。终端仍可发送给 \(tuiTitle)。",
+            "This action requires a non-interactive command. You can still send copies to the \(tuiTitle) terminal."
         )
     }
 
@@ -19,7 +19,7 @@ enum HotKeyCopy {
 
     static func recipeApprovalWaitLine(tuiTitle: String) -> String {
         Copy.t(
-            "这里点不了同意。等 \(tuiTitle) 自己过，或取消。",
+            "\(tuiTitle) 正在等待授权。可取消任务，改用终端处理。",
             "You cannot approve here. Wait for \(tuiTitle), or cancel."
         )
     }

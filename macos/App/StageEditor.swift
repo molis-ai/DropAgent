@@ -108,14 +108,11 @@ struct StageEditor: NSViewRepresentable {
         }
 
         func flush() {
-            if let url, let text = textView {
-                StageEdit.schedule(text.string, to: url, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
-            }
             StageEdit.flush()
         }
 
         nonisolated func textDidChange(_ notification: Notification) {
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self.commitTyping()
             }
         }
@@ -146,7 +143,7 @@ final class StageTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 {
+        if event.keyCode == 53 && !hasMarkedText() {
             onCancel?()
             return
         }
@@ -156,8 +153,10 @@ final class StageTextView: NSTextView {
     private func requestFocus() {
         guard focusRequested, window != nil else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.focusRequested, self.window?.firstResponder !== self else { return }
-            self.window?.makeFirstResponder(self)
+            guard let self, self.focusRequested, !self.isHiddenOrHasHiddenAncestor,
+                  let window = self.window, window.isVisible, window.isKeyWindow,
+                  window.firstResponder !== self else { return }
+            window.makeFirstResponder(self)
         }
     }
 }

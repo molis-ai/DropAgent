@@ -15,11 +15,19 @@ struct HeaderSearchField: View {
                 Copy.t("搜索或添加文件", "Filter or add files"),
                 text: Binding(
                     get: { session.spotlight.text },
-                    set: { session.spotlight.setText($0) }
+                    set: { session.updateShelfQuery($0) }
                 )
             )
             .textFieldStyle(.plain)
             .focused($focused)
+            .onExitCommand {
+                session.spotlight.setText("")
+                focused = false
+            }
+            .onSubmit {
+                session.submitShelfQuery()
+                focused = false
+            }
             .font(.system(size: 12))
             .foregroundStyle(Palette.text)
             .accessibilityIdentifier("shelf-search")

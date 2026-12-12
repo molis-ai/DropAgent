@@ -14,7 +14,7 @@ extension IngestService {
         }
     }
 
-    public func admitCurrentPage(token: PageAdmitToken? = nil) async throws -> Item {
+    public func admitCurrentPage(token: PageAdmitToken? = nil, selecting: Bool = true) async throws -> Item {
         let captured: PageCapture
         do {
             captured = try await capture.captureFrontBrowser(target: token?.browser)
@@ -34,10 +34,11 @@ extension IngestService {
             parts: parts,
             event: captured.failures.map(\.rawValue).joined(separator: " · ")
         )
-        return try shelf.add(item)
+        try shelf.add(contentsOf: [item], selecting: selecting)
+        return item
     }
 
-    func admitPageStub(url: URL) throws -> Item {
+    func preparePageStub(url: URL) throws -> Item {
         let id = ItemID()
         let folder = inboxRoot.appendingPathComponent(id.rawValue, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -51,47 +52,66 @@ extension IngestService {
             parts: [ItemPart(name: "url.txt", url: dest)],
             event: Self.pageCapturePendingEvent
         )
-        return try shelf.add(item)
+        return item
     }
 
     func fillDroppedPage(id: ItemID) async {
-        guard let item = shelf.item(id: id), item.kind == .web, Self.isHTTP(item.sourceURL) else { return }
-        let captured = await capture.captureURL(item.sourceURL)
-        guard shelf.item(id: id) != nil else { return }
-        let folder = item.parts.first?.url.deletingLastPathComponent()
-            ?? inboxRoot.appendingPathComponent(id.rawValue, isDirectory: true)
+        guard let item = shelf.item(id: id), item.isAwaitingPage, Self.isHTTP(item.sourceURL) else { return }
+        let hasText = item.parts.contains { $0.name == "page.md" }
+        let hasImage = item.parts.contains { $0.name == "snapshot.png" }
+        let captured: PageCapture
+        if hasText {
+            // The Markdown may already have been edited. Do not reload it, even
+            // into memory, when the user asks for the missing screenshot.
+            let png = hasImage ? nil : await capture.capturePageImage(item.sourceURL)
+            captured = PageCapture(url: item.sourceURL, title: item.title, markdown: nil, snapshotPNG: png,
+                                   failures: hasImage || png != nil ? [] : [.snapshotMissing])
+        } else {
+            captured = await capture.captureURL(item.sourceURL, includingSnapshot: !hasImage)
+        }
+        guard let live = shelf.item(id: id), live.isAwaitingPage, live.parts == item.parts else { return }
+        let folder = inboxRoot.appendingPathComponent(id.rawValue, isDirectory: true)
         do {
-            let parts = try writeCapturedPage(folder: folder, captured: captured)
+            try Task.checkCancellation()
+            guard UUID(uuidString: id.rawValue) != nil, OwnedCopy.isInside(folder, root: inboxRoot),
+                  (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+                  item.parts.allSatisfy({ OwnedCopy.isInside($0.url, root: folder) }) else { throw IngestError.copyFailed }
+            let parts = try writeCapturedPage(folder: folder, captured: captured, keeping: item.parts)
             try shelf.patch(id: id) { live in
+                guard live.isAwaitingPage else { return }
                 live.title = captured.title
-                live.sourceURL = captured.url
                 live.parts = parts
                 live.event = captured.failures.map(\.rawValue).joined(separator: " · ")
             }
         } catch {
             try? shelf.patch(id: id) { live in
-                if live.event == Self.pageCapturePendingEvent {
-                    live.event = CaptureFailure.network.rawValue
+                if live.isAwaitingPage {
+                    live.event = error is CancellationError ? "抓取已中断" : "无法保存网页，请检查目录权限和可用空间"
                 }
             }
         }
     }
 
-    func writeCapturedPage(folder: URL, captured: PageCapture) throws -> [ItemPart] {
+    func writeCapturedPage(folder: URL, captured: PageCapture, keeping previous: [ItemPart] = []) throws -> [ItemPart] {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var parts: [ItemPart] = []
-        let urlFile = folder.appendingPathComponent("url.txt")
-        try writeTextFile(urlFile, captured.url.absoluteString)
-        parts.append(ItemPart(name: "url.txt", url: urlFile))
-        if let markdown = captured.markdown {
-            let file = folder.appendingPathComponent("page.md")
-            try writeTextFile(file, markdown)
-            parts.append(ItemPart(name: "page.md", url: file))
-        }
-        if let png = captured.snapshotPNG {
-            let file = folder.appendingPathComponent("snapshot.png")
-            try png.write(to: file)
-            parts.append(ItemPart(name: "snapshot.png", url: file))
+        for name in ["url.txt", "page.md", "snapshot.png"] {
+            if let existing = previous.first(where: { $0.name == name }) {
+                parts.append(existing)
+                continue
+            }
+            let file = folder.appendingPathComponent(name)
+            switch name {
+            case "url.txt":
+                try writeTextFile(file, captured.url.absoluteString)
+            case "page.md":
+                guard let markdown = captured.markdown else { continue }
+                try writeTextFile(file, markdown)
+            default:
+                guard let png = captured.snapshotPNG else { continue }
+                try png.write(to: file, options: .atomic)
+            }
+            parts.append(ItemPart(name: name, url: file))
         }
         return parts
     }
@@ -105,6 +125,6 @@ extension IngestService {
         if data.isEmpty == false, data.last != 0x0A {
             data.append(0x0A)
         }
-        try data.write(to: url)
+        try data.write(to: url, options: .atomic)
     }
 }

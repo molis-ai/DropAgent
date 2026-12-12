@@ -38,6 +38,6 @@ struct ComposerBar: View {
         .padding(.top, 8)
         .padding(.bottom, 12)
         .onAppear { if session.otherOpen { composerFocused = true } }
-        .onChange(of: session.otherOpen) { _, open in if open { composerFocused = true } }
+        .onChange(of: session.otherOpen) { _, open in composerFocused = open }
     }
 }

@@ -5,24 +5,29 @@ import DropAgentShelf
 import Foundation
 
 extension AppSession {
+    var resultItemsForDelivery: [Item] {
+        // Keep unavailable records in the group so a drag cannot silently
+        // lose them when it starts on a neighbouring, valid result.
+        selectedResults.map { $0.takeawayItem() }
+    }
+
     func copySelected() {
-        flushStageEdit()
+        guard flushStageEdit() else { return }
         if paneFocus == .clipboard {
-            if let record = selectedClipboard { makeClipCurrent(record.id) }
+            copySelectedClips()
             return
         }
-        if paneFocus == .result, let record = selectedResult {
-            guard record.output != nil else { return }
-            copyItem(record.takeawayItem())
+        let group = paneFocus == .result ? resultItemsForDelivery : selectedItems
+        if paneFocus == .result && group.contains(where: { $0.output == nil }) {
+            errorText = Copy.unavailableResults
             return
         }
-        let group = selectedItems.filter { $0.status != .running }
         guard group.isEmpty == false else { return }
         if group.count == 1 {
             copyItem(group[0])
             return
         }
-        PasteboardService.copy(group)
+        guard PasteboardService.copy(group, to: clipboardBoard) else { deliveryUnavailable(); return }
         notePasteboard(stageFiles: false)
         copiedID = group[0].id
         Task {
@@ -31,9 +36,11 @@ extension AppSession {
         }
     }
 
-    func copyItem(_ item: Item, to pasteboard: NSPasteboard = .general) {
-        PasteboardService.copy(item, to: pasteboard)
-        if pasteboard.name == .general {
+    func copyItem(_ item: Item, to board: NSPasteboard? = nil) {
+        let pasteboard = board ?? clipboardBoard
+        guard flushStageEdit() else { return }
+        guard PasteboardService.copy(item, to: pasteboard) else { deliveryUnavailable(); return }
+        if pasteboard.name == clipboardBoard.name {
             notePasteboard(pasteboard, stageFiles: false)
         }
         copiedID = item.id
@@ -43,19 +50,53 @@ extension AppSession {
         }
     }
 
-    func importSelectedResults() {
+    private func deliveryUnavailable() {
+        copiedID = nil
+        errorText = Copy.t("复制失败。请检查所选文件是否存在且可读。", "Could not copy. Check that all selected files exist and are readable.")
+    }
+
+    func saveSelectedResults() {
+        guard !savingResults, flushStageEdit() else { return }
+        let records = selectedResults
+        guard !records.isEmpty, records.allSatisfy({ $0.output != nil }) else { errorText = Copy.unavailableResults; return }
         onPanelInteraction?()
-        let urls: [URL]
-        if paneFocus == .result, let file = selectedResult?.output {
-            urls = [file]
-        } else {
-            urls = results.compactMap { record in
-                record.id == selectedResultID ? record.output : nil
-            }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = Copy.t("导出", "Export")
+        panel.message = Copy.t("选择存放结果的文件夹。同名文件会自动编号。", "Choose a destination. Files with matching names will be numbered.")
+        savingResults = true
+        guard let directory = OpenPanelHost.run(panel).first else {
+            savingResults = false
+            return
         }
-        guard urls.isEmpty == false else { return }
-        follow(ingest.admit(urls: urls, capturePages: false))
-        paneFocus = .input
-        aiTab = .work
+        Task { await exportResults(records, to: directory) }
+    }
+
+    func exportResults(_ records: [ResultRecord], to directory: URL) async {
+        savingResults = true
+        defer { savingResults = false }
+        lastExport = nil
+        do {
+            let files = try await Task.detached(priority: .userInitiated) {
+                try PasteboardService.saveResults(records, to: directory)
+            }.value
+            lastExport = (records.map(\.id), files)
+        } catch {
+            errorText = Copy.t("未能全部导出。请检查文件、目标目录权限与可用空间。已复制的文件仍在目标目录。", "Export incomplete. Check files, destination permissions and space. Files already copied were kept.")
+        }
+    }
+
+    func importSelectedResults() {
+        guard flushStageEdit() else { return }
+        onPanelInteraction?()
+        let sources = selectedResults
+        let urls = sources.compactMap(\.output)
+        guard !urls.isEmpty, urls.count == sources.count else {
+            errorText = Copy.unavailableResults
+            return
+        }
+        loadFiles(urls, capture: false, resultTitles: sources.map(\.title))
     }
 }

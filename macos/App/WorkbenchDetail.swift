@@ -8,16 +8,29 @@ struct WorkbenchDetail: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                if session.paneFocus == .result, let result = session.selectedResult {
+                if session.paneFocus == .result, let result = session.selectedResult, result.output != nil {
                     resultTools(result)
                     if let reason = result.failureReason {
                         HStack {
-                            Text(reason).font(.system(size: 12)).foregroundStyle(Palette.warning)
+                            Text(Copy.jobMessage(reason)).font(.system(size: 12)).foregroundStyle(Palette.warning)
                             Spacer()
                             Button(Copy.t("返回材料重试", "Retry from materials")) { session.reselectResultSources(result) }.buttonStyle(QuietButtonStyle(subtle: true))
                         }.padding(10)
                     }
-                    if session.guidedSample != nil && result.status != .failed {
+                    if let receipt = session.lastExport, receipt.ids == session.selectedResults.map(\.id) {
+                        HStack {
+                            Text(Copy.t("已导出到 ", "Exported to ") + (receipt.files.first?.deletingLastPathComponent().lastPathComponent ?? ""))
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button(Copy.t("在访达中显示", "Show in Finder")) {
+                                NSWorkspace.shared.activateFileViewerSelecting(receipt.files)
+                            }.buttonStyle(QuietButtonStyle(subtle: true))
+                            Button { session.lastExport = nil } label: { Image(systemName: "xmark") }
+                                .buttonStyle(QuietButtonStyle(subtle: true))
+                                .accessibilityLabel(Copy.t("关闭导出提示", "Dismiss export notice"))
+                        }.font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 16)
+                            .accessibilityIdentifier("export-receipt")
+                    } else if session.guidedSample != nil && result.status != .failed {
                         HStack {
                             Text(Copy.t("新文件已生成 · 可以复制文件或拖出", "File ready · Copy it or drag it out"))
                             Spacer()
@@ -42,9 +55,16 @@ struct WorkbenchDetail: View {
                         if session.shortcutDraft != nil { ShortcutComposer(session: session) }
                         else { WorkPane(session: session) }
                     }
-                    .frame(maxHeight: min(310, geometry.size.height * 0.48))
+                    .frame(maxHeight: min(310, geometry.size.height * 0.5))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("task-drawer")
+                    if session.shortcutDraft != nil {
+                        ShortcutComposerActions(session: session)
+                            .padding(.horizontal, 16).padding(.vertical, 6)
+                    } else if session.showsRunConfirmation {
+                        RecipeConfirmationActions(session: session)
+                            .padding(.horizontal, 16).padding(.vertical, 6)
+                    }
                 }
                 Divider().overlay(Palette.line)
                 RecipeChooser(session: session)
@@ -68,6 +88,12 @@ struct WorkbenchDetail: View {
     @ViewBuilder private var preview: some View {
         if session.paneFocus == .clipboard {
             ClipboardStage(session: session)
+        } else if session.paneFocus == .result, let result = session.selectedResult, result.output == nil {
+            ScrollView {
+                ResultPane(session: session)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(24)
+            }
         } else if session.paneFocus == .result && session.comparingResult {
             GeometryReader { geometry in
                 if geometry.size.width >= 640 {
@@ -118,19 +144,30 @@ struct WorkbenchDetail: View {
 
     private func resultTools(_ result: ResultRecord) -> some View {
         HStack(spacing: 6) {
+            if session.selectedResults.count > 1 {
+                Text("×\(session.selectedResults.count)")
+                    .font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
             Button { session.toggleComparison() } label: {
                 Label(Copy.t("对照原文", "Compare source"), systemImage: "rectangle.split.2x1")
             }.buttonStyle(QuietButtonStyle(selected: session.comparingResult))
             .accessibilityIdentifier("compare-result")
             .background(AccessibleID(identifier: "compare-result").frame(width: 0, height: 0))
             Spacer(minLength: 0)
-            Button { session.copySelected() } label: { Label(session.copiedID?.rawValue == result.id.rawValue ? Copy.t("已复制", "Copied") : Copy.t("复制文件", "Copy file"), systemImage: "doc.on.doc") }
+            Button { session.copySelected() } label: { Label(session.copiedID?.rawValue == result.id.rawValue ? Copy.t("已复制", "Copied") : session.selectedResults.count > 1 ? Copy.t("复制所选", "Copy selection") : Copy.t("复制文件", "Copy file"), systemImage: "doc.on.doc") }
                 .accessibilityIdentifier("take-copy")
+            Button { session.saveSelectedResults() } label: {
+                Label(session.savingResults ? Copy.t("导出中…", "Exporting…") : Copy.t("导出到…", "Export to…"), systemImage: "square.and.arrow.up")
+            }
+            .disabled(session.savingResults)
+            .accessibilityIdentifier("export-results")
             Button { session.importSelectedResults() } label: { Label(Copy.t("用作材料", "Use as input"), systemImage: "tray.and.arrow.down") }
                 .accessibilityIdentifier("import-result")
                 .background(AccessibleID(identifier: "import-result").frame(width: 0, height: 0))
         }
         .buttonStyle(QuietButtonStyle()).disabled(result.output == nil)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
         .padding(.horizontal, 10).frame(height: 42)
     }
 }
@@ -146,14 +183,15 @@ struct ClipboardStage: View {
                     Image(systemName: "clipboard").foregroundStyle(Palette.IconTone.ochre.ink)
                     Text(record.title).lineLimit(1)
                     Spacer(minLength: 0)
-                    Button(Copy.t("复制", "Copy")) { session.makeClipCurrent(record.id) }
-                        .disabled(session.clipboardPayload(for: record) == nil).accessibilityIdentifier("clip-copy")
+                    Button(session.clipCopyTitle) { session.copySelectedClips() }
+                        .disabled(!session.selectedClips.allSatisfy { session.clipIsAvailable($0) })
+                        .accessibilityIdentifier("clip-copy")
                     Button(session.clipSelection.count > 1 ? Copy.t("加入 \(session.clipSelection.count) 条材料", "Add \(session.clipSelection.count) clips") : Copy.t("加入材料", "Add to materials")) { session.admitSelectedClips() }
-                        .disabled(session.clipRecords.filter { session.clipSelection.contains($0.id) }.allSatisfy { session.clipboardPayload(for: $0) == nil })
+                        .disabled(session.selectedClips.allSatisfy { !session.clipIsAvailable($0) })
                         .accessibilityIdentifier("clip-admit")
                 }.buttonStyle(QuietButtonStyle()).font(.system(size: 12)).padding(.horizontal, 14).frame(height: 44)
                 Divider().overlay(Palette.line)
-                if session.clipboardPayload(for: record) == nil {
+                if !session.clipIsAvailable(record) {
                     Text(Copy.t("文件或图片已丢失，可以删除这条记录后重新复制。", "The file or image is missing. Delete this clip and copy it again."))
                         .font(.system(size: 13)).foregroundStyle(Palette.warning).padding(24).frame(maxHeight: .infinity)
                 } else if record.kind == .files, let first = record.filePaths.first {
@@ -171,8 +209,14 @@ struct ClipboardStage: View {
                         Group {
                             if let text = record.text {
                                 Text(text).font(.system(size: 14)).textSelection(.enabled).lineSpacing(6)
+                            } else if record.kind == .image, let url = session.clipHistory.imageURL(for: record.id) {
+                                FileImagePreview(url: url, height: 720, label: record.title)
                             } else if record.kind == .image, let data = session.clipHistory.imageData(for: record.id), let image = NSImage(data: data) {
+                                // A not-yet-saved clipboard image only exists in the draft store.
                                 Image(nsImage: image).resizable().scaledToFit()
+                            } else {
+                                Text(Copy.t("图片已损坏，请重新复制。", "This image is damaged. Copy it again."))
+                                    .foregroundStyle(Palette.warning)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 42).padding(.vertical, 35)
                     }

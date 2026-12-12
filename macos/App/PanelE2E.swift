@@ -5,6 +5,7 @@ import Foundation
 enum PanelE2E {
     static func run() async {
         checkResizeMath()
+        checkSizePersistence()
         var prefs = AppPreferences.default
         prefs.savedPanelOrigin = nil
         prefs.save()
@@ -127,8 +128,18 @@ enum PanelE2E {
         try? await Task.sleep(for: .milliseconds(600))
     }
 
-    private static func checkResizeMath() {
+    static func checkResizeMath() {
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let cold = PanelPlacement.underStatusItem(button: NSRect(x: 0, y: 0, width: 24, height: 22),
+                                                  visible: visible, size: NSSize(width: 1160, height: 640))
+        guard cold.height == 640 && cold.maxY == visible.maxY - PanelPlacement.screenPad else {
+            fail("unplaced status item collapsed panel: \(cold)")
+        }
+        let small = NSRect(x: -710, y: -500, width: 700, height: 460)
+        let relocated = PanelPlacement.placed(savedX: 1080, savedTop: 960, size: cold.size, visible: small)
+        guard small.contains(relocated), relocated.width >= 680, relocated.height >= 440 else {
+            fail("resized screen did not retain accessible panel: \(relocated)")
+        }
         let southEast = PanelResize.frame(
             start: NSRect(x: 80, y: 200, width: 1160, height: 640),
             from: NSPoint(x: 1240, y: 200),
@@ -162,6 +173,9 @@ enum PanelE2E {
         guard abs(minEast.width - LivePanelChrome.panelMinWidth) < 0.5 else {
             fail("min width \(minEast.width)")
         }
+    }
+
+    private static func checkSizePersistence() {
         var sizePrefs = AppPreferences.default
         sizePrefs.savedPanelSize = NSSize(width: 980, height: 520)
         sizePrefs.save()

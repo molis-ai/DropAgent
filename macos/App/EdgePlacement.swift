@@ -107,18 +107,9 @@ enum EdgePlacement {
         )
     }
 
-    static func dragPasteboardHasPayload(consumedChangeCount: Int) -> Bool {
-        let pasteboard = NSPasteboard(name: .drag)
-        if pasteboard.changeCount == consumedChangeCount { return false }
+    static func dragPasteboardHasPayload(_ pasteboard: NSPasteboard, consumedChangeCount: Int) -> Bool {
+        guard pasteboard.changeCount != consumedChangeCount else { return false }
         return ClipboardPayload.hasDragCargo(pasteboard)
-    }
-
-    static func consumeDragPasteboard(clearCargo: Bool) -> Int {
-        let pasteboard = NSPasteboard(name: .drag)
-        if clearCargo, ClipboardPayload.hasDragCargo(pasteboard) {
-            pasteboard.clearContents()
-        }
-        return pasteboard.changeCount
     }
 
     private static func band(dx: CGFloat, dy: CGFloat) -> WheelBand {

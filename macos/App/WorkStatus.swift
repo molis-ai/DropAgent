@@ -78,7 +78,7 @@ struct WorkRunningView: View {
                 Text(waiting ? Copy.t("等待授权", "Waiting for approval") : Copy.t("正在副本里运行", "Running on a copy"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.text)
-                Text(event.isEmpty ? Copy.t("正在准备副本", "Preparing a copy") : event)
+                Text(event.isEmpty ? Copy.t("正在准备副本", "Preparing a copy") : Copy.jobMessage(event))
                     .font(.system(size: 11.5))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -103,6 +103,6 @@ struct WorkRunningView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(waiting ? Copy.t("等待授权", "Waiting for approval") : Copy.t("正在运行", "Running"))
-        .accessibilityValue(event)
+        .accessibilityValue(Copy.jobMessage(event))
     }
 }

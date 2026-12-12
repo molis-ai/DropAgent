@@ -42,7 +42,7 @@ struct DragLiftChip: View {
 struct RowDrag: ViewModifier {
     let item: Item
     let group: [Item]
-    var onBegin: (() -> Void)?
+    let session: AppSession
 
     func body(content: Content) -> some View {
         let payload = PasteboardService.exportGroup(starting: item, selection: group)
@@ -50,15 +50,20 @@ struct RowDrag: ViewModifier {
             content
         } else {
             content.onDrag {
-                onBegin?()
-                let urls = PasteboardService.fileURLs(for: payload)
-                let provider = PasteboardService.itemProvider(for: payload)
+                guard session.flushStageEdit() else { return NSItemProvider() }
+                guard let (provider, urls) = PasteboardService.prepareDrag(payload) else {
+                    session.errorText = payload.contains { $0.output == nil && $0.parts.isEmpty }
+                        ? Copy.unavailableResults
+                        : Copy.t("无法拖出，请检查所选文件是否存在且可读。", "Could not drag. Check that the selected files are still readable.")
+                    return NSItemProvider()
+                }
+                guard session.beginShelfDrag(ids: payload.map(\.id)) else { return NSItemProvider() }
+                let generation = session.shelfDragGeneration
                 DispatchQueue.main.async {
-                    if onBegin != nil {
-                        PasteboardService.markShelfDrag()
-                    }
+                    guard session.isShelfDrag, session.shelfDragGeneration == generation else { return }
+                    PasteboardService.markShelfDrag(on: session.dragBoard)
                     if urls.count > 1 {
-                        PasteboardService.attachFileListToDragPasteboard(urls)
+                        PasteboardService.attachFileListToDragPasteboard(urls, to: session.dragBoard)
                     }
                 }
                 return provider

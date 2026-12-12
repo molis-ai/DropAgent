@@ -10,13 +10,18 @@ public extension ClipboardPayload {
         if files.isEmpty == false {
             return .files(files)
         }
+        if let png = pasteboard.data(forType: .png),
+           png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]), NSImage(data: png)?.isValid == true {
+            return .image(png)
+        }
         if let images = pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
            let tiff = images.first?.tiffRepresentation,
            let rep = NSBitmapImageRep(data: tiff),
            let png = rep.representation(using: .png, properties: [:]) {
             return .image(png)
         }
-        if let text = pasteboard.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+        if let text = pasteboard.string(forType: .string),
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .text(text)
         }
         if let rtf = pasteboard.data(forType: .rtf), let text = plainText(fromRTF: rtf) {
@@ -26,14 +31,14 @@ public extension ClipboardPayload {
     }
 
     static func hasDragCargo(_ pasteboard: NSPasteboard) -> Bool {
-        if from(pasteboard: pasteboard) != .empty { return true }
-        return pasteboard.availableType(from: promisedDragTypes) != nil
+        if pasteboard.availableType(from: promisedDragTypes + [.png, .tiff]) != nil { return true }
+        return from(pasteboard: pasteboard) != .empty
     }
 
     static func plainText(fromRTF data: Data) -> String? {
         guard let attributed = NSAttributedString(rtf: data, documentAttributes: nil) else { return nil }
-        let text = attributed.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        let text = attributed.string
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
     static func fileURLs(from pasteboard: NSPasteboard) -> [URL] {
@@ -83,30 +88,13 @@ public extension ClipboardPayload {
                 return url
             }
         }
-        if let url = NSURL(from: pasteboard) as URL?, isHTTP(url) {
-            return url
-        }
-        if let text = pasteboard.string(forType: .URL), let url = httpLinkString(text) {
-            return url
-        }
-        if let url = pasteboardURLFromData(pasteboard.data(forType: .URL)) {
-            return url
-        }
-        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
-            if let http = urls.first(where: { $0.scheme == "http" || $0.scheme == "https" }) {
-                return http
-            }
-        }
+        // Read declared representations before AppKit can turn arbitrary prose into a URL.
+        // Multiple items may include a promised .webloc followed by the real browser URL.
         for item in pasteboard.pasteboardItems ?? [] {
-            for type in itemURLTypes {
-                if let text = item.string(forType: type), let url = httpLinkString(text) {
-                    return url
-                }
-                if let url = pasteboardURLFromData(item.data(forType: type)) {
-                    return url
-                }
-            }
+            if let url = pasteboardURLFromData(item.data(forType: .URL)) { return url }
         }
+        if let text = pasteboard.string(forType: .string) { return httpLinkString(text) }
+        if let url = pasteboardURLFromData(pasteboard.data(forType: .URL)) { return url }
         return nil
     }
 }
@@ -121,11 +109,6 @@ private let webURLTitleTypes: [NSPasteboard.PasteboardType] = [
 private let bookmarkListTypes: [NSPasteboard.PasteboardType] = [
     NSPasteboard.PasteboardType("org.chromium.bookmark-dictionary-list"),
     NSPasteboard.PasteboardType("org.chromium.bookmark-entry"),
-]
-
-private let itemURLTypes: [NSPasteboard.PasteboardType] = [
-    .URL,
-    .string,
 ]
 
 private let promisedDragTypes: [NSPasteboard.PasteboardType] = [
@@ -173,7 +156,7 @@ private func pasteboardURLFromBookmark(_ raw: Any?) -> URL? {
 
 private func httpLink(_ raw: Any) -> URL? {
     if let url = raw as? URL {
-        return isHTTP(url) ? url : nil
+        return IngestService.isHTTP(url) ? url : nil
     }
     if let text = raw as? String {
         return httpLinkString(text)
@@ -185,14 +168,7 @@ private func httpLink(_ raw: Any) -> URL? {
 }
 
 private func httpLinkString(_ text: String) -> URL? {
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let url = URL(string: trimmed) else { return nil }
-    return isHTTP(url) ? url : nil
-}
-
-private func isHTTP(_ url: URL) -> Bool {
-    let scheme = url.scheme?.lowercased()
-    return scheme == "http" || scheme == "https"
+    IngestService.httpURL(from: text.trimmingCharacters(in: .whitespacesAndNewlines))
 }
 
 public struct PasteboardClipboard: ClipboardReading {

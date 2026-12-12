@@ -27,7 +27,9 @@ toggleSelect(id:, command: Bool)   // Command 多选；单击单选；已选再�
 persist() / load()
 ```
 
-`Item` 是值类型。对外只给 snapshot。Job / TUI 改条目走 `patch`；产出走 `addResult`。
+`Item` 是值类型。对外只给快照。批量确认走 `updateConfirmations`，批量任务与投递通过 `beginJob`、`finishJob` 和 `markSent` 统一转换。进度只更新内存，状态转换串行原子写入。写入失败保持内存中的新状态，通知 App 允许重试。读取损坏数据时先备份，不能安全备份时阻止覆盖。
+
+异常重启把遗留的运行任务改为中断并允许重试，取消未执行的确认草稿。进行中的网页抓取保留可用部分，不自动执行旧指令。
 
 ## 状态机（条目）
 
@@ -38,7 +40,7 @@ running → idle（成功或失败都回到 idle；产出进 results）
 idle → sent（TUI 投递成功）
 任意非 running → 可 remove（隐藏：只改 shelf.json）
 running 时禁止 remove 原件条目
-删磁盘不在 Shelf：输入走 Ingest.deleteOwnedCopy，结果走 Job.deleteOwnedOutput
+输入删除由 Ingest.deleteOwnedCopy 执行，结果删除由 Job.deleteOwnedOutput 执行。Shelf 只保存列表和归属信息。没有产物的失败任务可以带 `jobDirectory`，它不参与预览、复制或导出。缺少此字段的旧记录仍可读取。`beginJob` 将中断时的失败记录 `ifInterrupted` 与运行状态同一次写盘，完成或取消时一并撤销。加载时仅在记录与运行中的材料集合一致时恢复一次，不扫描任务目录。
 ```
 
 旧 `shelf.json` 里已经是 `done` 的行仍按旧状态机展示。新 Job 不再把输入写成 done。

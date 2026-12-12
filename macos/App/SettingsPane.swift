@@ -179,8 +179,9 @@ struct SettingsPane: View {
             }
         case .machine:
             VStack(alignment: .leading, spacing: 22) {
-                SettingsWorkspace(session: session)
-                SettingsRuntime(session: session)
+                if session.machineBusy { Text(session.busySettingsMessage).font(.system(size: 12)).foregroundStyle(Palette.warning) }
+                SettingsWorkspace(session: session).disabled(session.machineBusy)
+                SettingsRuntime(session: session).disabled(session.machineBusy)
             }
         case .appearance:
             SettingsLook(session: session)

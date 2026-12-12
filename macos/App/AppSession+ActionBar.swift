@@ -46,7 +46,7 @@ extension AppSession {
     }
 
     func canRunSlot(_ slot: ActionSlot) -> Bool {
-        guard paneFocus == .input, runningItems.isEmpty, !selectedItems.contains(where: { $0.status == .confirm }) else { return false }
+        guard paneFocus == .input, !jobInFlight, runningItems.isEmpty, !selectedItems.contains(where: { $0.status == .confirm || $0.isAwaitingPage }) else { return false }
         switch slot {
         case .recipe(let recipe):
             return canRunRecipe(recipe)
@@ -59,11 +59,12 @@ extension AppSession {
     func slotHelp(_ slot: ActionSlot) -> String {
         switch slot {
         case .recipe(let recipe):
+            if RecipeCatalog.spec(recipe).requiresAgent && !hasRecipe { return recipeUnavailableText }
             return recipeFitsSelection(recipe) ? Copy.recipeBlurb(recipe) : recipeHelp(recipe)
         case .shortcut(let id):
             guard let action = shortcut(id: id) else { return "" }
             if hasRecipe == false {
-                return hasAgent ? HotKeyCopy.missingJobLine(tuiTitle: tuiTitle) : "未发现终端 Agent"
+                return recipeUnavailableText
             }
             if slotFitsSelection(.shortcut(id)) {
                 return Copy.t("在副本里跑，写出新的 Markdown", "Run on a copy and write a new Markdown file")
@@ -82,31 +83,16 @@ extension AppSession {
     }
 
     func chooseShortcut(id: String) {
+        guard !jobInFlight, flushStageEdit() else { return }
         guard let action = shortcut(id: id) else { return }
         stopStageEdit()
         onPanelInteraction?()
         otherOpen = false
         actionBarEditing = false
         shortcutDraft = nil
-        for item in shelf.items() where item.status == .confirm {
-            try? shelf.patch(id: item.id) { live in
-                live.status = .idle
-                live.recipe = nil
-            }
-        }
         paneFocus = .input
         dismissFirstActionHint()
-        var skipped = 0
-        for item in selectedItems where item.status == .idle || item.status == .confirm || item.status == .failed || item.status == .sent {
-            guard action.kindSet.contains(item.kind) else {
-                skipped += 1
-                continue
-            }
-            try? shelf.patch(id: item.id) { live in
-                live.recipe = action.storedRecipe
-                live.status = .confirm
-            }
-        }
+        let skipped = prepareConfirmation(action.storedRecipe, kinds: action.kindSet)
         if skipped > 0 {
             errorText = Copy.t(
                 "有 \(skipped) 项不能用「\(action.name)」",
@@ -119,7 +105,7 @@ extension AppSession {
 
     var canConfirmShortcut: Bool {
         guard let action = shortcut(stored: confirmStoredRecipe) else { return false }
-        let batch = selectedItems.filter { $0.status == .confirm }
+        let batch = confirmedItems
         guard batch.isEmpty == false, hasRecipe else { return false }
         return batch.allSatisfy { action.kindSet.contains($0.kind) }
     }
@@ -152,16 +138,13 @@ extension AppSession {
     }
 
     func saveShortcutDraft() {
-        guard var draft = shortcutDraft else { return }
-        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prompt = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard name.isEmpty == false, prompt.isEmpty == false, draft.kinds.isEmpty == false else {
-            errorText = Copy.t("请填写动作名称、适用类型和指令。", "Enter an action name, supported types, and instruction.")
+        guard let draft = shortcutDraft else { return }
+        guard draft.missingField == nil else {
+            shortcutDraft?.attemptedSave = true
             return
         }
-        draft.name = name
-        draft.prompt = prompt
-        errorText = nil
+        let name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if let id = draft.id, let index = prefs.shortcuts.firstIndex(where: { $0.id == id }) {
             prefs.shortcuts[index].name = name
             prefs.shortcuts[index].kinds = ItemKind.allCases.filter { draft.kinds.contains($0) }
@@ -180,7 +163,7 @@ extension AppSession {
                 shortcutPoolNotice = nil
             }
         }
-        prefs.save()
+        savePreferences()
         shortcutDraft = nil
         objectWillChange.send()
     }
@@ -203,7 +186,7 @@ extension AppSession {
 
     func hideSlot(_ slot: ActionSlot) {
         prefs.actionOrder.removeAll { $0 == slot.id }
-        prefs.save()
+        savePreferences()
         objectWillChange.send()
     }
 
@@ -211,7 +194,7 @@ extension AppSession {
         if prefs.actionOrder.contains(slot.id) == false {
             prefs.actionOrder.append(slot.id)
         }
-        prefs.save()
+        savePreferences()
         objectWillChange.send()
     }
 
@@ -236,7 +219,7 @@ extension AppSession {
         }
         guard order != prefs.actionOrder else { return }
         prefs.actionOrder = order
-        prefs.save()
+        savePreferences()
         objectWillChange.send()
     }
 
@@ -245,7 +228,7 @@ extension AppSession {
         let next = index + offset
         guard prefs.actionOrder.indices.contains(next) else { return }
         prefs.actionOrder.swapAt(index, next)
-        prefs.save()
+        savePreferences()
         objectWillChange.send()
     }
 
@@ -265,7 +248,7 @@ extension AppSession {
         guard order != prefs.actionOrder else { return }
         prefs.actionOrder = order
         if draggingActionID == nil {
-            prefs.save()
+            savePreferences()
         }
         objectWillChange.send()
     }
@@ -279,7 +262,7 @@ extension AppSession {
         if shortcutPoolNotice?.id == id {
             shortcutPoolNotice = nil
         }
-        prefs.save()
+        savePreferences()
         objectWillChange.send()
     }
 

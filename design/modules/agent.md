@@ -6,6 +6,8 @@
 
 发现本机 CLI、给出隔离档文案、产出「怎么跑」的执行配置。Recipe 和发送都跟芯片。预置 TUI：Grok / Claude / Gemini / OpenCode / Cursor CLI / Codex / Kimi Code / CodeBuddy / Qwen Code。设置里可输入命令名或添加自定义 Runtime。没有可收口 Job 入口的引擎，`recipePresence` 为 `.none`。
 
+探测在后台运行，命令帮助读取有超时和大小上限。命令异常退出时不解析报错中的参数名。当帮助正文写在标准输出时不拼接警告。未取得有效帮助时允许手动重新检测，初次等待上限 8 秒，主动重试所选命令的帮助最多等 24 秒。动作确认时记住执行器，启动时执行器已改变就要求重新确认。项目指令和配置用 `AgentMaterialName` 产生普通文件名，由 Job 和 TUI 在各自的副本目录处理。权限文案要区分工具的联网请求、模型服务连接与真实终端会话。
+
 ## 不做什么
 
 不持有架子。不写 Jobs 目录（cwd 由 Job 传入）。不解析 TUI 帧。不接云端 API Key、不接 Ollama。

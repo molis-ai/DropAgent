@@ -3,15 +3,17 @@ import SwiftUI
 struct CapturingBody: View {
     var reduceMotion: Bool
 
+    private var title: String { Copy.t("正在抓取当前页", "Capturing the current page") }
+
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 12)
             VStack(spacing: 12) {
                 StatusMark(tone: .capture, spinning: true, reduceMotion: reduceMotion)
-                Text("正在抓当前页")
+                Text(title)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Palette.run)
-                Text("读前台浏览器的地址、正文和截图。缺的会标明，不会造假文件。")
+                Text(Copy.t("正在获取网页地址、正文和截图。", "Getting the address, page text and screenshot."))
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
                     .multilineTextAlignment(.center)
@@ -23,7 +25,7 @@ struct CapturingBody: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("正在抓当前页")
+        .accessibilityLabel(title)
     }
 
     @ViewBuilder

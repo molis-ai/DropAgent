@@ -44,6 +44,7 @@ struct RecipeChooser: View {
     @State private var dragOrder: [String] = []
     @State private var previewIDs: [String] = []
     @State private var chipFrames: [String: CGRect] = [:]
+    @State private var clippedEdges: Edge.Set = []
     @State private var startFrames: [String: CGRect] = [:]
 
     var body: some View {
@@ -68,7 +69,8 @@ struct RecipeChooser: View {
             }
             if !session.hasRecipe && session.guidedSample == nil {
                 HStack(spacing: 8) {
-                    Text(Copy.t("总结、翻译等动作需要本机 Agent。图片与 PDF 可直接提取文字。", "Connect a local agent for summaries and translation. Images and PDFs can extract text now."))
+                    Text(session.hasAgent || session.probingRuntime ? session.recipeUnavailableText :
+                        Copy.t("总结、翻译等动作需要本机 Agent。图片与 PDF 可直接提取文字。", "Connect a local agent for summaries and translation. You can extract text from images and PDFs now."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -109,10 +111,29 @@ struct RecipeChooser: View {
             }
             .padding(.leading, 2)
             .coordinateSpace(name: "action-bar")
+            .onGeometryChange(for: Edge.Set.self) { proxy in
+                guard let visible = proxy.bounds(of: .named("action-viewport")) else { return [] }
+                var edges: Edge.Set = []
+                if visible.minX > 1 { edges.insert(.leading) }
+                if visible.maxX < proxy.size.width - 1 { edges.insert(.trailing) }
+                return edges
+            } action: { clippedEdges = $0 }
             .overlay(alignment: .topLeading) { floatingChip }
             .onPreferenceChange(ActionChipFrameKey.self) { frames in
                 if draggingID == nil {
                     chipFrames = frames
+                }
+            }
+        }
+        .coordinateSpace(name: "action-viewport")
+        .mask {
+            HStack(spacing: 0) {
+                if clippedEdges.contains(.leading) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: 16)
+                }
+                Rectangle()
+                if clippedEdges.contains(.trailing) {
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 16)
                 }
             }
         }
@@ -135,16 +156,40 @@ struct RecipeChooser: View {
                     session.toggleOther()
                 }
             Menu {
+                if overflowing && !session.actionBarEditing {
+                    Section(Copy.t("当前动作", "Actions")) {
+                        ForEach(session.barSlots(organizing: false)) { slot in
+                            Button { session.chooseSlot(slot) } label: {
+                                Label(slotTitle(slot), systemImage: slotSymbol(slot))
+                            }
+                            .disabled(!session.canRunSlot(slot))
+                        }
+                    }
+                }
                 Button(session.actionBarEditing ? Copy.t("完成整理", "Done arranging") : Copy.t("整理动作", "Arrange actions")) {
                     session.setActionBarEditing(!session.actionBarEditing)
                 }.accessibilityIdentifier("recipe-arrange")
                 Button(Copy.t("新建动作", "New action")) { session.openShortcutComposer() }
                     .accessibilityIdentifier("recipe-add")
             } label: {
-                Image(systemName: "ellipsis").font(.system(size: 13)).foregroundStyle(Palette.muted).frame(width: 24, height: 30)
+                Image(systemName: overflowing && !session.actionBarEditing ? "ellipsis.circle" : "ellipsis")
+                    .font(.system(size: 14)).foregroundStyle(Palette.muted).frame(width: 28, height: 30)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(Copy.t("管理动作", "Manage actions"))
+                .accessibilityLabel(actionMenuLabel)
+                .help(actionMenuLabel)
+                .background(AccessibleID(identifier: overflowing ? "actions-overflow" : "actions-menu").frame(width: 0, height: 0))
         }
+    }
+
+    private var overflowing: Bool {
+        !clippedEdges.isEmpty
+    }
+
+    private var actionMenuLabel: String {
+        if overflowing && !session.actionBarEditing {
+            return Copy.t("显示全部动作，也可横向滚动动作栏", "Show all actions or scroll the action bar horizontally")
+        }
+        return Copy.t("管理动作", "Manage actions")
     }
 
     private func poolNotice(_ notice: ShortcutPoolNotice) -> some View {
@@ -381,26 +426,36 @@ struct RecipeOptionChips: View {
     var body: some View {
         let group = RecipeCatalog.choices(for: recipe)
         let current = session.choiceID(for: recipe)
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(group.label).font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.text)
-                Text(group.hint).font(.system(size: 11))
-                    .foregroundStyle(Palette.muted)
-            }
-            HStack(spacing: 8) {
-                ForEach(group.choices) { choice in
-                    let on = current == choice.id
-                    Button { session.setChoice(choice.id, for: recipe) } label: {
-                        Text(choice.title)
-                    }
-                    .buttonStyle(TagButtonStyle(selected: on))
-                    .accessibilityIdentifier("recipe-opt-\(choice.id)")
-                    .accessibilityAddTraits(on ? .isSelected : [])
+        let label = Text(Copy.jobMessage(group.label))
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Palette.text)
+        let choices = HStack(spacing: 8) {
+            ForEach(group.choices) { choice in
+                let on = current == choice.id
+                Button { session.setChoice(choice.id, for: recipe) } label: {
+                    Text(Copy.choice(choice))
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(TagButtonStyle(selected: on))
+                .accessibilityIdentifier("recipe-opt-\(choice.id)")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
-            .animation(reduceMotion ? nil : Palette.motion, value: current)
+        }
+        .animation(reduceMotion ? nil : Palette.motion, value: current)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                label
+                choices
+                if !group.hint.isEmpty {
+                    Text(Copy.jobMessage(group.hint)).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                }
+            }.fixedSize()
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    label
+                    Text(Copy.jobMessage(group.hint)).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                }
+                choices
+            }
         }
     }
 }
@@ -434,25 +489,26 @@ enum RecipeGlyph {
 
 struct RecipeFacts: View {
     let count: Int
+    let requested: Bool
     let write: String
     let network: String
     let isolation: String
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
-            row(Copy.t("读取", "Read"), Copy.t("\(count) 份材料的副本", "Copies of \(count) materials"))
-            row(Copy.t("写入", "Write"), write)
-            row(Copy.t("网络", "Network"), network)
+            row(Copy.t("提供材料", "Inputs"), Copy.t("\(count) 份材料的副本", count == 1 ? "1 working copy" : "\(count) working copies"))
+            row(requested ? Copy.t("请求写入", "Write request") : Copy.t("写入", "Write"), write)
+            row(Copy.t("工具联网", "Tool network"), network)
             row(Copy.t("隔离", "Isolation"), isolation)
         }
-        .padding(14)
-        .background(Palette.panel2, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Palette.panel2, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func row(_ key: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(key)
-                .frame(width: 34, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
                 .foregroundStyle(Palette.muted)
             Text(value)
                 .foregroundStyle(Palette.text)

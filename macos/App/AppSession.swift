@@ -47,15 +47,23 @@ final class AppSession: ObservableObject {
     @Published var clipSelection: Set<ClipID> = []
     @Published var clipMultiSelect = false
     @Published var currentClipFingerprint: String?
+    @Published var oversizedClipboard = false
     var clipDragging = false
     var clipWatchTask: Task<Void, Never>?
     var lastPasteboardChange = Int.min
+    var autoStaged: (change: Int, urls: [URL], ids: [ItemID])?
     @Published var recordingHotKey: HotKeySlot?
     private var cancellables = Set<AnyCancellable>()
 
     @Published var items: [Item] = []
     @Published var results: [ResultRecord] = []
-    @Published var selectedResultID: ResultID?
+    @Published var selectedResultID: ResultID? {
+        didSet {
+            if oldValue != selectedResultID { additionalResultIDs.removeAll() }
+        }
+    }
+    @Published var additionalResultIDs = Set<ResultID>()
+    var importGeneration = 0
     @Published var paneFocus: PaneFocus = .input
     @Published var comparingResult = false
     @Published var comparisonSourceID: ItemID?
@@ -66,25 +74,48 @@ final class AppSession: ObservableObject {
     @Published var presence: AgentPresence = .none
     @Published var recipePresence: AgentPresence = .none
     @Published var installedEngines: [AgentPresence] = []
+    @Published var probingRuntime = false
+    @Published var helpUnavailable = false
+    @Published var addingRuntime = false
+    private var presenceProbe: Task<Void, Never>?
+    private var probingSettings: AgentSettings?
+    private var lastProbeTime: TimeInterval = 0
     @Published var aiTab: AITab = .work
     @Published var otherOpen = false
     @Published var actionBarEditing = false
     @Published var draggingActionID: String?
     @Published var shortcutDraft: ShortcutDraft?
     @Published var shortcutPoolNotice: ShortcutPoolNotice?
-    @Published var stageEditing = false
+    @Published private(set) var editingCopy: (id: ItemID, url: URL)?
+    var stageEditing: Bool { editingCopy != nil }
     @Published var recipeOptions: [RecipeID: String] = [:]
     @Published var multiSelect = false
     @Published var promptText: String = ""
     @Published var copiedID: ItemID?
+    @Published var lastExport: (ids: [ResultID], files: [URL])?
     @Published var ttyLines: [TTYLine] = []
     @Published var errorText: String?
+    @Published var saveIssues = Set<SaveIssue>()
+    var protectedFiles = Set<URL>()
+    @Published var shortcutConflict: String?
+    @Published var jobInFlight = false
+    var activeRun: Task<JobID, Error>?
+    @Published var savingResults = false
     @Published var pendingTUI: PreparedTUISend?
+    @Published var preparingTUI = false
+    var onStopTerminal: (() -> Void)?
+    var terminalCleanup: Task<Void, Never>?
+    @Published var confirmTerminalEnd = false
+    var pendingNote = ""
     @Published var tuiSessionDirectory: URL?
     @Published var settings = AgentSettings()
     @Published var prefs = AppPreferences.default
-    @Published var settingsOpen = false
-    @Published var settingsSection: SettingsSection = .setup
+    @Published var settingsOpen = false {
+        didSet { if !settingsOpen { cancelRecording() } }
+    }
+    @Published var settingsSection: SettingsSection = .setup {
+        didSet { if settingsSection != .shortcuts { cancelRecording() } }
+    }
     @Published var offerPrivacySettings = false
     @Published var offerCaptureRetry = false
     @Published var setup = PageAdmitSetup.empty
@@ -97,6 +128,10 @@ final class AppSession: ObservableObject {
     @Published var ptyLive = false
     @Published var isCapturing = false
     var isAdmittingFiles = false
+    var captureInFlight = false
+    var waitingForPages: (token: UUID, ids: Set<ItemID>)?
+    var pageTasks: [ItemID: Task<Void, Never>] = [:]
+    @Published var importsInProgress = 0
     var retryFrontFiles = false
     var filesPrivacy: FilesPrivacy = .none
     var lastFrontBundle: String?
@@ -106,6 +141,9 @@ final class AppSession: ObservableObject {
     @Published var panelDropOffered = false
     private var externalDropTaken = false
     private var externalDropChangeCount = Int.min
+    let dragBoard: NSPasteboard
+    let clipboardBoard: NSPasteboard
+    var shelfDragGeneration = 0
     var shelfDragIDs: [ItemID] = []
     @Published var hotKeyToggleOK = true
     @Published var hotKeyCaptureOK = true
@@ -116,6 +154,7 @@ final class AppSession: ObservableObject {
     var setupRefreshing = false
     @Published var authorizationSlow = false
     @Published var setupLoaded = false
+    var setupPanelVisible = false
     var setupWatchCount = 0
     var setupWatchTask: Task<Void, Never>?
 
@@ -125,31 +164,46 @@ final class AppSession: ObservableObject {
         case finder
     }
 
-    init(jobRunner: (any AgentRunning)? = nil) {
+    init(jobRunner: (any AgentRunning)? = nil, dragBoard: NSPasteboard = .init(name: .drag),
+         clipboardBoard: NSPasteboard = .general) {
+        self.dragBoard = dragBoard
+        self.clipboardBoard = clipboardBoard
         self.jobRunner = jobRunner
-        let loadedPrefs = AppPreferences.load()
-        prefs = loadedPrefs
-        DropAgentPaths.inboxOverride = loadedPrefs.inboxURL
-        DropAgentPaths.jobsOverride = loadedPrefs.jobsURL
-        Copy.language = loadedPrefs.language
+        let loadedPrefs = (try? DropAgentPaths.load(AppPreferences.self, from: DropAgentPaths.prefsFile, fallback: .default))
+        let initialPreferences = loadedPrefs ?? .default
+        prefs = initialPreferences
+        DropAgentPaths.inboxOverride = initialPreferences.inboxURL
+        DropAgentPaths.jobsOverride = initialPreferences.jobsURL
+        Copy.language = initialPreferences.language
         try? DropAgentPaths.ensure()
-        var loaded = AgentSettings()
-        if let data = try? Data(contentsOf: DropAgentPaths.settingsFile),
-           let decoded = try? JSONDecoder().decode(AgentSettings.self, from: data) {
-            loaded = decoded
-        }
+        let savedSettings = try? DropAgentPaths.load(AgentSettings.self, from: DropAgentPaths.settingsFile, fallback: AgentSettings())
+        let loaded = savedSettings ?? AgentSettings()
         settings = loaded
         shelf = ShelfStore(fileURL: DropAgentPaths.shelfFile)
         clipHistory = ClipHistoryStore(directory: DropAgentPaths.clipboard)
         ingest = IngestService(shelf: shelf, inboxRoot: DropAgentPaths.inbox)
-        agent = AgentService(runner: CodexCLI(), settings: loaded)
+        agent = AgentService(runner: CodexCLI(), settings: loaded) { runtime, home, cwd in
+            try IsolatedTUIHome.prepare(presence: runtime, at: home, cwd: cwd)
+        }
         job = JobService(shelf: shelf, agent: jobRunner ?? agent, jobsRoot: DropAgentPaths.jobs)
         tui = TUIService(shelf: shelf, agent: agent, inboxRoot: DropAgentPaths.tuiInbox)
         Palette.isDark = prefs.appearance.resolvedIsDark
         let args = ProcessInfo.processInfo.arguments
         suppressSetupCard = args.contains("--e2e") || args.contains("--preview") || args.contains("--capture")
         onboarded = FileManager.default.fileExists(atPath: DropAgentPaths.onboardedFile.path)
-        shelf.load()
+        if loadedPrefs == nil { protectUnreadable(DropAgentPaths.prefsFile) }
+        if savedSettings == nil { protectUnreadable(DropAgentPaths.settingsFile) }
+        switch shelf.load() {
+        case .clean: break
+        case .interrupted:
+            errorText = Copy.t("上次有任务中断。材料已保留，可重新选择动作。", "A task was interrupted. Your materials are here. Choose an action to retry.")
+        case .backedUp(let file):
+            errorText = Copy.t("上次的架子无法读取，已保留为 ", "Unreadable shelf saved as ") + file.lastPathComponent
+        case .unreadable: setSaveIssue(.shelf, true)
+        }
+        StageEdit.onSaveStateChange { [weak self] saved in
+            Task { @MainActor in self?.setSaveIssue(.draft, !saved) }
+        }
         refreshPresence()
         refresh()
         refreshSetup()
@@ -164,7 +218,7 @@ final class AppSession: ObservableObject {
             }
         }
         refreshClips()
-        if suppressSetupCard == false {
+        if !suppressSetupCard && prefs.observeClipboard {
             startClipWatch()
         }
         spotlight.objectWillChange
@@ -174,11 +228,15 @@ final class AppSession: ObservableObject {
     }
 
     func refresh() {
-        refreshClips()
+        setSaveIssue(.shelf, shelf.hasUnsavedChanges)
         items = shelf.items()
         if items.isEmpty == false { markOnboarded() }
         results = shelf.results()
         if items.isEmpty { multiSelect = false }
+        if !additionalResultIDs.isEmpty {
+            let retained = additionalResultIDs.intersection(results.map(\.id))
+            if retained != additionalResultIDs { additionalResultIDs = retained }
+        }
         if let id = selectedResultID, shelf.result(id: id) == nil {
             selectedResultID = nil
             if paneFocus == .result { paneFocus = .input }
@@ -204,7 +262,7 @@ final class AppSession: ObservableObject {
             follow(result)
             if let item = result.admitted.first {
                 prefs.firstActionHintDismissed = false
-                prefs.save()
+                savePreferences()
                 settingsOpen = false
                 shelf.setSelection([item.id])
                 aiTab = .work
@@ -218,27 +276,55 @@ final class AppSession: ObservableObject {
     private func markOnboarded() {
         guard onboarded == false else { return }
         onboarded = true
-        try? DropAgentPaths.ensure()
-        try? Data("1".utf8).write(to: DropAgentPaths.onboardedFile, options: .atomic)
+        saveOnboarding()
     }
 
-    func refreshPresence() {
-        recipePresence = agent.recipePresence(settings: settings)
-        installedEngines = agent.installedEngines(settings: settings)
-        presence = agent.tuiPresence(settings: settings)
+    func refreshPresence(force: Bool = false, refreshHelp: Bool = false) {
+        let requested = settings
+        // The snapshot harness configures fixture presence synchronously.
+        if suppressSetupCard {
+            let snapshot = agent.probe(settings: requested, refreshHelp: refreshHelp)
+            installedEngines = snapshot.installed
+            presence = snapshot.tui
+            recipePresence = snapshot.recipe
+            helpUnavailable = snapshot.helpUnavailable
+            return
+        }
+        if !force && probingSettings == requested &&
+           (probingRuntime || ProcessInfo.processInfo.systemUptime - lastProbeTime < 4) { return }
+        presenceProbe?.cancel()
+        if probingSettings != requested {
+            helpUnavailable = false
+            presence = .none
+            recipePresence = .none
+        }
+        probingSettings = requested
+        probingRuntime = true
+        let detector = agent
+        presenceProbe = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .utility) { detector.probe(settings: requested, refreshHelp: refreshHelp) }.value
+            guard let self, !Task.isCancelled, self.settings == requested else { return }
+            self.lastProbeTime = ProcessInfo.processInfo.systemUptime
+            self.probingRuntime = false
+            self.installedEngines = snapshot.installed
+            // An automatic preference must not silently reconnect a live PTY to another binary.
+            if (!self.tuiProcessRunning || self.presence == snapshot.tui) &&
+                !self.jobInFlight && !self.preparingTUI && self.pendingTUI == nil {
+                self.presence = snapshot.tui
+                self.recipePresence = snapshot.recipe
+                self.helpUnavailable = snapshot.helpUnavailable
+            }
+        }
     }
 
     func saveSettings() {
-        try? DropAgentPaths.ensure()
-        if let data = try? JSONEncoder().encode(settings) {
-            try? data.write(to: DropAgentPaths.settingsFile, options: .atomic)
-        }
+        saveRuntimePreferences()
         agent.settings = settings
-        refreshPresence()
+        refreshPresence(force: true)
     }
 
     func beginExternalDrag() {
-        let count = NSPasteboard(name: .drag).changeCount
+        let count = dragBoard.changeCount
         if externalDropChangeCount == count {
             systemDragActive = true
             return
@@ -264,7 +350,7 @@ final class AppSession: ObservableObject {
         isShelfDrag == false
             && clipDragging == false
             && draggingActionID == nil
-            && PasteboardService.isShelfDrag() == false
+            && PasteboardService.isShelfDrag(dragBoard) == false
     }
 
     func finishExternalDrag() {
@@ -296,9 +382,7 @@ final class AppSession: ObservableObject {
 
     var stagedItem: Item? {
         guard paneFocus != .clipboard else { return nil }
-        if paneFocus == .result, let record = selectedResult {
-            return record.takeawayItem()
-        }
+        if paneFocus == .result { return selectedResult?.takeawayItem() }
         return selectedItems.first
     }
 
@@ -319,19 +403,25 @@ final class AppSession: ObservableObject {
         }
     }
 
-    func flushStageEdit() {
-        StageEdit.flush()
+    @discardableResult
+    func flushStageEdit() -> Bool {
+        let saved = StageEdit.flush()
+        setSaveIssue(.draft, !saved)
+        return saved
     }
 
     func beginStageEdit() {
         guard let item = stagedItem, item.status != .running, item.status != .confirm else { return }
-        guard StageEdit.editableURL(item, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs) != nil else { return }
-        stageEditing = true
+        guard let url = StageEdit.editableURL(item, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs) else {
+            errorText = Copy.t("副本已变化或无法编辑，请重新选择文件。", "This copy changed or cannot be edited. Select the file again.")
+            return
+        }
+        editingCopy = (item.id, url)
     }
 
     func stopStageEdit() {
-        StageEdit.flush()
-        if stageEditing { stageEditing = false }
+        flushStageEdit()
+        if stageEditing { editingCopy = nil }
     }
 
     func resignStageEditor() {
@@ -348,15 +438,21 @@ final class AppSession: ObservableObject {
         switch error {
         case IngestError.emptyClipboard: return Copy.t("剪贴板是空的", "Clipboard is empty")
         case IngestError.missingSource: return Copy.t("找不到原文件", "Original file is missing")
-        case IngestError.captureFailed: return PageAdmitCopy.needAccessibilityRetry
+        case IngestError.captureFailed: return Copy.t("没能获取当前页。请重试或直接粘贴网址。", "Could not capture the current page. Retry or paste the URL.")
         case IngestError.symlinkRejected: return Copy.t("不接收符号链接", "Symbolic links are not accepted")
-        case JobError.noAgent:
-            return hasAgent
-                ? HotKeyCopy.missingJobLine(tuiTitle: tuiTitle)
-                : Copy.t("未发现终端 Agent", "No terminal agent found")
+        case IngestError.recursiveCopy: return Copy.t("文件夹包含当前副本目录，请改选其中的文件。", "The folder includes the inbox. Select files inside it instead.")
+        case IngestError.copyFailed: return Copy.t("无法创建副本，请检查目录权限和可用空间。", "Could not copy. Check folder access and free space.")
+        case JobError.pagePending: return Copy.t("正在取回网页正文，完成后即可处理。", "Waiting for page content. Try again when it has loaded.")
+        case JobError.invalidJSON: return Copy.t("抽取结果缺少所选字段或 JSON 格式有误，请重试。", "The JSON is invalid or missing the requested fields. Try again.")
+        case JobError.missingItem, TUIError.missingItem: return Copy.t("副本缺失或未就绪，请检查材料后再试。", "A copy is missing or not ready. Check the materials and try again.")
+        case JobError.noAgent: return recipeUnavailableText
+        case AgentError.failed: return Copy.t("执行失败，请查看结果中的原因。", "The runtime failed. See the result for details.")
         case TUIError.noAgent, AgentError.notFound: return Copy.t("未发现终端 Agent", "No terminal agent found")
         case TUIError.launchFailed: return Copy.t("没能打开 \(tuiTitle) 终端。", "Could not open the \(tuiTitle) terminal.")
         case AgentError.cancelled: return ""
+        case AgentError.runtimeChanged: return Copy.t("执行器已变化，请重新确认。", "The selected runtime changed. Confirm the action again.")
+        case AgentError.timedOut: return Copy.t("终端长时间没有响应，请检查登录后重试。", "The runtime timed out. Check sign-in and retry.")
+        case AgentError.outputTooLarge: return Copy.t("终端输出过大，请减少材料后重试。", "The runtime returned too much output. Try fewer materials.")
         case JobError.notStartable: return Copy.t("这项现在不能跑这个动作", "This item cannot run that action now")
         case JobError.emptySelection, TUIError.empty: return Copy.t("先选文件，或写一句话再发送", "Select a file, or write something and send")
         case JobError.missingOutput: return Copy.t("这次没有生成文件", "No file was produced")

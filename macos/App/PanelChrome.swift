@@ -46,6 +46,14 @@ final class DropAgentPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
+    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        if DropAgentPaths.offscreen && place != .out {
+            fputs("e2e: fail attempted to show workbench panel\n", stderr)
+            exit(1)
+        }
+        super.order(place, relativeTo: otherWin)
+    }
+
     func beginUserMove(at point: NSPoint) {
         guard userResizing == false else { return }
         moveStart = frame.origin

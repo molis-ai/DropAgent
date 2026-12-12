@@ -10,18 +10,22 @@ enum SettingsGuideCopy {
     }
 
     static var filesTitle: String { Copy.t("从其他应用添加", "Add from another app") }
-    static var files: String {
-        Copy.t(
-            "「加入选中的文件」可读取 Finder 或桌面的选中项，支持多选。在 VS Code 等编辑器中，会尝试获取选中文件或当前本地文件，并还原剪贴板。在别处复制本地文件也会直接加入材料。浏览器页面请用「抓取当前页」。",
-            "Add Selected Files imports the selection from Finder or Desktop, including multiple files. In editors such as VS Code, it tries the selected files or current local file and restores the clipboard. Copying local files also adds them as materials. For browser pages, use Capture Current Page."
+    static func files(observing: Bool) -> String {
+        let selection = Copy.t(
+            "「加入选中的文件」支持 Finder 和桌面多选。在编辑器中，尝试读取选中或当前打开的本地文件。",
+            "Add selected files works with multiple items in Finder and on the desktop. In editors, it looks for selected files or the open local document."
         )
+        let status = observing
+            ? Copy.t("在其他应用复制本地文件会直接加入材料，原件留在原处。", "Copying local files also adds them as materials. DropAgent keeps the originals in place.")
+            : Copy.t("剪贴板观察已暂停，仍可手动粘贴文件。", "Clipboard monitoring is paused. You can still paste files manually.")
+        return [selection, status].joined(separator: Copy.t("", " "))
     }
 
     static var acceptsTitle: String { Copy.t("支持的内容", "Supported content") }
-    static var accepts: String {
+    static func accepts(pasteKey: String) -> String {
         Copy.t(
-            "支持文件、文件夹、PDF、图片、文本、Markdown 和链接。点击「添加文件」或搜索框。复制本地文件会直接加入材料。剪贴板点选只预览；加入材料是明确操作。⌘V 粘贴当前剪贴板，不是选中的历史。",
-            "Files, folders, PDFs, images, text, Markdown, and links are supported. Choose Add files or use search. Copying local files adds them as materials. Clicking clipboard history only previews; Add to materials is explicit. ⌘V pastes the current clipboard, not the selected history row."
+            "支持文件夹、PDF、图片、文本、Markdown 和链接。按 \(pasteKey) 粘贴当前剪贴板。点选历史记录只预览，点「加入材料」才会复制到材料区。",
+            "Add folders, PDFs, images, text, Markdown and links. Press \(pasteKey) to paste the current clipboard. Click a history item to preview it, then choose Add to materials to work on a copy."
         )
     }
 
@@ -44,16 +48,16 @@ enum SettingsGuideCopy {
     static var writesTitle: String { Copy.t("存储与权限", "Storage and permissions") }
     static var writes: String {
         Copy.t(
-            "材料副本保存在「写入区域」，生成的文件保存在「输出结果」，可在设置中更改位置。快捷动作不覆盖原文件。「对话」使用 Agent 自身权限，不受副本沙箱限制。",
-            "Copies are saved in Incoming files and generated files in Results. Change these locations in Settings. Actions do not overwrite originals. Chat uses the agent’s own permissions and is not restricted to the copy sandbox."
+            "材料副本保存在「写入区域」，生成的文件保存在「输出结果」，可在设置中更改位置。快捷动作不覆盖原文件。「对话」使用 Agent 自身权限，不受副本沙箱限制。轮盘投到终端会直接发送副本，内置终端可能自动批准工具调用。",
+            "Copies are saved in Incoming files and generated files in Results. Change these locations in Settings. Actions do not overwrite originals. Chat uses the agent’s own permissions and is not restricted to the copy sandbox. The wheel sends copies directly to the terminal. Preset terminals may approve tool use automatically."
         )
     }
 
     static var dropOutTitle: String { Copy.t("导出结果", "Export results") }
     static var dropOut: String {
         Copy.t(
-            "点击「复制文件」，或拖到 Finder、桌面、上传框及支持文件的应用。材料多选时可一起拖出，DropAgent 中的副本会保留。网页结果导出为包含链接、正文和截图的文件夹。",
-            "Choose Copy file or drag to Finder, Desktop, an upload field, or an app that accepts files. Selected materials can be dragged together; copies remain in DropAgent. Captured pages export as folders containing the link, text, and snapshot."
+            "可复制文件、拖到接收应用，或多选结果后点「导出到…」。重名文件会自动编号。导出后，DropAgent 中的副本会保留。隐藏只移出列表，删除结果会清理该任务的文件夹。拖出网页材料时，文件夹里包含链接和已获取的正文、截图。",
+            "Copy a file, drag it to another app, or select results and choose “Export to…”. Duplicate names are numbered. After export, copies remain in DropAgent. Hiding only removes the entry from the list. Deleting a result removes its job folder. A dragged web page includes its link and any text and screenshot captured."
         )
     }
 }

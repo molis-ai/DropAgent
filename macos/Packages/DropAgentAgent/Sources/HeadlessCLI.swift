@@ -8,11 +8,11 @@ public enum HeadlessCLI {
         case .grok:
             return containsFlag(help, "--prompt-file") || containsFlag(help, "--single")
         case .claude, .cursor, .codebuddy:
-            return containsFlag(help, "--print") || help.contains("-p,") || help.contains("-p ")
+            return containsFlag(help, "--print") || containsFlag(help, "-p")
         case .gemini:
             return containsFlag(help, "--prompt")
         case .kimi, .qwen:
-            return containsFlag(help, "--prompt") || help.contains("-p,") || help.contains("-p ")
+            return containsFlag(help, "--prompt") || containsFlag(help, "-p")
         case .opencode:
             return hasRunCommand(help)
         }
@@ -45,7 +45,7 @@ public enum HeadlessCLI {
         case .grok:
             return grokArguments(help: help, request: request, prompt: prompt)
         case .claude:
-            return claudeArguments(help: help, request: request, prompt: prompt)
+            return claudeArguments(help: help, prompt: prompt)
         case .gemini:
             return geminiArguments(help: help, request: request, prompt: prompt)
         case .opencode:
@@ -66,6 +66,12 @@ public enum HeadlessCLI {
         if let engine = presence.engine {
             return arguments(engine: engine, help: help, request: request, prompt: prompt)
         }
+        if containsFlag(help, "--prompt-file") {
+            return ["--prompt-file", request.promptFile.path]
+        }
+        if containsFlag(help, "--prompt"), !containsFlag(help, "--print") {
+            return ["--prompt", prompt]
+        }
         if presence.kind == .cli {
             if containsFlag(help, "--print") {
                 return ["--print", prompt]
@@ -76,7 +82,7 @@ public enum HeadlessCLI {
             return opencodeArguments(help: help, request: request, prompt: prompt)
         }
         if containsFlag(help, "--print") {
-            return claudeArguments(help: help, request: request, prompt: prompt)
+            return claudeArguments(help: help, prompt: prompt)
         }
         if containsFlag(help, "--prompt") {
             return geminiArguments(help: help, request: request, prompt: prompt)
@@ -84,12 +90,15 @@ public enum HeadlessCLI {
         return []
     }
 
-    public static func readHelp(at executable: URL) -> String {
-        runHelp(executable: executable, arguments: ["--help"])
+    public static func readHelp(at executable: URL, manualRetry: Bool = false) -> String {
+        AgentProcess.help(at: executable, arguments: ["--help"], manualRetry: manualRetry)
     }
 
     public static func containsFlag(_ help: String, _ token: String) -> Bool {
-        help.contains(token)
+        guard !token.isEmpty else { return false }
+        let option = NSRegularExpression.escapedPattern(for: token)
+        return help.range(of: #"(?<![a-zA-Z0-9_-])"# + option + #"(?![a-zA-Z0-9_-])"#,
+                          options: .regularExpression) != nil
     }
 
     private static func grokArguments(help: String, request: AgentRunRequest, prompt: String) -> [String] {
@@ -109,17 +118,21 @@ public enum HeadlessCLI {
         return arguments
     }
 
-    private static func claudeArguments(help: String, request: AgentRunRequest, prompt: String) -> [String] {
+    private static func claudeArguments(help: String, prompt: String) -> [String] {
         var arguments: [String] = []
         if containsFlag(help, "--print") {
             arguments.append("--print")
+        } else if containsFlag(help, "-p") {
+            arguments.append("-p")
         }
+        if containsFlag(help, "--strict-mcp-config") { arguments.append("--strict-mcp-config") }
+        if containsFlag(help, "--setting-sources") { arguments += ["--setting-sources", ""] }
+        if containsFlag(help, "--no-session-persistence") { arguments.append("--no-session-persistence") }
         if containsFlag(help, "--output-format") {
             arguments.append(contentsOf: ["--output-format", "text"])
         }
-        if containsFlag(help, "--add-dir") {
-            arguments.append(contentsOf: ["--add-dir", request.workdir.path])
-        }
+        // The process already starts in work/. --add-dir is variadic and
+        // would consume the positional prompt as another directory.
         arguments.append(prompt)
         return arguments
     }
@@ -148,7 +161,7 @@ public enum HeadlessCLI {
         if containsFlag(help, "--print") {
             return ["--print", prompt]
         }
-        if help.contains("-p,") || help.contains("-p ") {
+        if containsFlag(help, "-p") {
             return ["-p", prompt]
         }
         return []
@@ -160,30 +173,4 @@ public enum HeadlessCLI {
             || help.range(of: #"(?m)^\s+run\b"#, options: .regularExpression) != nil
     }
 
-    private static func runHelp(executable: URL, arguments: [String]) -> String {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let out = Pipe()
-        process.standardOutput = out
-        process.standardError = out
-        do {
-            try process.run()
-        } catch {
-            return ""
-        }
-        let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            process.waitUntilExit()
-            finished.signal()
-        }
-        if finished.wait(timeout: .now() + 3) == .timedOut {
-            process.terminate()
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            return ""
-        }
-        return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    }
 }

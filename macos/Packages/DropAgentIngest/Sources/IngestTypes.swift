@@ -7,6 +7,8 @@ public enum IngestError: Error, Equatable, Sendable {
     case emptyClipboard
     case captureFailed
     case symlinkRejected
+    case recursiveCopy
+    case copyFailed
 }
 
 public struct AdmitFailure: Equatable, Sendable {

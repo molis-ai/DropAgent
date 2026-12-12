@@ -34,7 +34,7 @@ public enum IsolationGrade: String, Sendable, Equatable {
     public var spokenFact: String {
         switch self {
         case .workspace:
-            return "Workspace Sandbox：Agent 只能写任务工作区"
+            return "已请求 Workspace Sandbox，实际限制由执行器提供"
         case .unknown:
             return "未确认工作区限制，仍在副本目录跑"
         case .tui:

@@ -6,9 +6,12 @@ struct SettingsShortcuts: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             SettingsForm.sectionTitle(Copy.t("快捷键", "Shortcuts"))
+            if let conflict = session.shortcutConflict {
+                Text(conflict).font(.system(size: 12)).foregroundStyle(Palette.danger)
+            }
             Text(Copy.t(
-                "点右边的键再按下新组合。全局快捷键必须带 ⌃ ⌥ ⇧ 或 ⌘。",
-                "Click a shortcut, then press the new keys. Global shortcuts must include Control, Option, Shift, or Command."
+                "点右边的键再按下新组合。全局快捷键必须带 ⌃ ⌥ ⇧ 或 ⌘，Esc 取消录制。",
+                "Click a shortcut, then press the new keys. Global shortcuts must include Control, Option, Shift, or Command. Press Esc to cancel."
             ))
             .font(.system(size: 11))
             .foregroundStyle(Palette.faint)
@@ -24,7 +27,7 @@ struct SettingsShortcuts: View {
             SettingsForm.shortcutRow(session: session, slot: .hide, title: Copy.t("收起面板", "Hide Panel"), caption: Copy.t("面板开着时。输入时不触发。", "While the panel is open. Does not apply while typing."))
             SettingsForm.shortcutRow(session: session, slot: .paste, title: Copy.t("从剪贴板加入", "Paste onto Shelf"), caption: Copy.t("面板开着且没在输入时。", "While the panel is open and you are not typing."))
             SettingsForm.shortcutRow(session: session, slot: .copy, title: Copy.t("复制选中项", "Copy Selection"), caption: Copy.t("把架子上选中的条目复制到系统剪贴板。", "Copies the selected shelf item to the clipboard."))
-            SettingsForm.shortcutRow(session: session, slot: .delete, title: Copy.t("隐藏选中项", "Hide Selection"), caption: Copy.t("从列表拿掉，不删文件。默认 ⌫ 和 ⌦ 都可以。改过之后只认你设的那一个。", "Removes the item from the list without deleting files. Default is Delete or Forward Delete. A custom shortcut uses only that key."))
+            SettingsForm.shortcutRow(session: session, slot: .delete, title: Copy.t("隐藏选中项", "Hide Selection"), caption: Copy.t("隐藏材料或结果，保留文件。选中剪贴板历史时删除该记录。默认 ⌫ 和 ⌦ 均可。", "Hides materials or results and keeps files. Deletes selected clipboard history. Defaults to Delete or Forward Delete."))
             SettingsForm.guideLine(
                 title: Copy.t("上一条 / 下一条", "Previous / Next Item"),
                 keys: "↑  ↓",

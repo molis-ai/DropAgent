@@ -96,15 +96,18 @@ public struct ClipDraft: Equatable, Sendable {
     }
 
     public static func isHTTPURL(_ text: String) -> Bool {
-        let scheme = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.scheme?.lowercased()
+        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard content.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              let url = URL(string: content),
+              url.host?.isEmpty == false else { return false }
+        let scheme = url.scheme?.lowercased()
         return scheme == "http" || scheme == "https"
     }
 
     private static func clipText(_ text: String) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.utf8.count <= maxTextBytes { return trimmed }
-        let data = Data(trimmed.utf8).prefix(maxTextBytes)
-        return String(data: data, encoding: .utf8) ?? String(trimmed.prefix(maxTextBytes / 2))
+        guard text.utf8.count <= maxTextBytes,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
+        return text
     }
 
     private static func normalizedPaths(_ paths: [String]) -> [String] {
@@ -170,6 +173,11 @@ public final class ClipHistoryStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var ordered: [ClipRecord] = []
+    private var pendingImages: [ClipID: Data] = [:]
+    private var obsoleteImages: Set<ClipID> = []
+    private var loadFailed = false
+    private var saveFailed = false
+    public var hasUnsavedChanges: Bool { lock.withLock { loadFailed || saveFailed } }
     private let directory: URL
     private let fileURL: URL
     public var onChange: (@Sendable () -> Void)?
@@ -195,102 +203,116 @@ public final class ClipHistoryStore: @unchecked Sendable {
 
     @discardableResult
     public func record(_ draft: ClipDraft) -> ClipRecord {
-        lock.lock()
-        if let index = ordered.firstIndex(where: { $0.fingerprint == draft.fingerprint }) {
-            var existing = ordered.remove(at: index)
-            existing.createdAt = Date()
-            existing.title = draft.title
-            ordered.insert(existing, at: 0)
-            let copy = existing
-            lock.unlock()
+        let fingerprint = draft.fingerprint
+        let item = lock.withLock {
+            let id = ordered.first { $0.fingerprint == fingerprint }?.id ?? ClipID()
+            ordered.removeAll { $0.id == id }
+            if let image = draft.imagePNG { pendingImages[id] = image }
+            let item = ClipRecord(
+                id: id, kind: draft.kind, title: draft.title, createdAt: Date(),
+                fingerprint: fingerprint, text: draft.text,
+                imageFile: draft.imagePNG == nil ? nil : "\(id.rawValue).png",
+                filePaths: draft.filePaths
+            )
+            ordered.insert(item, at: 0)
+            while ordered.count > Self.limit { discard(ordered.removeLast()) }
             persist()
-            notify()
-            return copy
+            return item
         }
-        let id = ClipID()
-        var imageFile: String?
-        if let png = draft.imagePNG {
-            let name = "\(id.rawValue).png"
-            let url = blobsDirectory.appendingPathComponent(name)
-            try? png.write(to: url, options: .atomic)
-            imageFile = name
-        }
-        let item = ClipRecord(
-            id: id,
-            kind: draft.kind,
-            title: draft.title,
-            createdAt: Date(),
-            fingerprint: draft.fingerprint,
-            text: draft.text,
-            imageFile: imageFile,
-            filePaths: draft.filePaths
-        )
-        ordered.insert(item, at: 0)
-        let evicted = ordered.count > Self.limit ? Array(ordered.suffix(from: Self.limit)) : []
-        if evicted.isEmpty == false {
-            ordered = Array(ordered.prefix(Self.limit))
-            for old in evicted {
-                removeBlob(old)
-            }
-        }
-        lock.unlock()
-        persist()
         notify()
         return item
     }
 
     public func remove(id: ClipID) {
-        lock.lock()
-        if let index = ordered.firstIndex(where: { $0.id == id }) {
-            let old = ordered.remove(at: index)
-            removeBlob(old)
+        lock.withLock {
+            if let index = ordered.firstIndex(where: { $0.id == id }) {
+                discard(ordered.remove(at: index))
+                persist()
+            }
         }
-        lock.unlock()
-        persist()
+        notify()
+    }
+
+    private func discard(_ record: ClipRecord) {
+        pendingImages[record.id] = nil
+        if record.imageFile != nil { obsoleteImages.insert(record.id) }
+    }
+
+    public func retrySave() {
+        lock.withLock {
+            if loadFailed { load() }
+            persist()
+        }
         notify()
     }
 
     public func imageURL(for id: ClipID) -> URL? {
         lock.lock()
         defer { lock.unlock() }
-        guard let name = ordered.first(where: { $0.id == id })?.imageFile else { return nil }
+        guard let name = ordered.first(where: { $0.id == id })?.imageFile,
+              UUID(uuidString: id.rawValue) != nil, name == "\(id.rawValue).png" else { return nil }
         let url = blobsDirectory.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
 
+    public func hasImage(for id: ClipID) -> Bool {
+        lock.withLock { pendingImages[id] != nil } || imageURL(for: id) != nil
+    }
+
     public func imageData(for id: ClipID) -> Data? {
-        imageURL(for: id).flatMap { try? Data(contentsOf: $0) }
+        if let data = lock.withLock({ pendingImages[id] }) { return data }
+        return imageURL(for: id).flatMap { try? Data(contentsOf: $0) }
     }
 
     private var blobsDirectory: URL {
         directory.appendingPathComponent("blobs", isDirectory: true)
     }
 
-    private func removeBlob(_ record: ClipRecord) {
-        guard let name = record.imageFile else { return }
-        try? FileManager.default.removeItem(at: blobsDirectory.appendingPathComponent(name))
-    }
-
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let document = try? decoder.decode(ClipHistoryDocument.self, from: data) {
-            ordered = document.records
+        do {
+            let data = try Data(contentsOf: fileURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let document = try? decoder.decode(ClipHistoryDocument.self, from: data) else {
+                try FileManager.default.moveItem(at: fileURL, to: directory.appendingPathComponent("history-recovery-\(UUID().uuidString).json"))
+                loadFailed = false
+                return
+            }
+            for old in document.records where !ordered.contains(where: { $0.id == old.id || $0.fingerprint == old.fingerprint }) {
+                if ordered.count < Self.limit { ordered.append(old) }
+                else { discard(old) }
+            }
+            loadFailed = false
+        } catch CocoaError.fileReadNoSuchFile {
+            loadFailed = false
+        } catch {
+            loadFailed = true
         }
     }
 
+    // Serialize the blob writes, index commit and retirement of old blobs.
     private func persist() {
+        guard !loadFailed else { return }
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: blobsDirectory, withIntermediateDirectories: true)
+            for (id, data) in pendingImages {
+                try data.write(to: blobsDirectory.appendingPathComponent("\(id.rawValue).png"), options: .atomic)
+            }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
             let data = try encoder.encode(ClipHistoryDocument(records: ordered))
             try data.write(to: fileURL, options: .atomic)
-        } catch {}
+            pendingImages.removeAll()
+            for id in obsoleteImages where UUID(uuidString: id.rawValue) != nil && !ordered.contains(where: { $0.id == id }) {
+                try? FileManager.default.removeItem(at: blobsDirectory.appendingPathComponent("\(id.rawValue).png"))
+            }
+            obsoleteImages.removeAll()
+            saveFailed = false
+        } catch {
+            saveFailed = true
+        }
     }
 
     private func notify() {

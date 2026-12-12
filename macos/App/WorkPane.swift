@@ -17,10 +17,9 @@ struct WorkPane: View {
             } else if batch.isEmpty && session.showsCaptureBanner && session.errorText == nil {
                 CaptureReadyBanner(session: session)
                     .padding(.bottom, 4)
-            } else if batch.contains(where: { $0.status == .confirm }) {
+            } else if session.showsRunConfirmation {
                 RecipeConfirmationView(session: session)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
             } else if let running = batch.first(where: { $0.status == .running }) {
                 WorkRunningView(
                     event: running.event,
@@ -34,7 +33,7 @@ struct WorkPane: View {
                 .padding(.bottom, 12)
             } else if session.paneFocus == .input, let reason = session.selectedFailureReason {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(reason)
+                    Text(Copy.jobMessage(reason))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.warning)
                     if let retry = session.failedRetryLine {

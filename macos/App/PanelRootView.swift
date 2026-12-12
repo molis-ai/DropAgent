@@ -9,6 +9,21 @@ struct PanelRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(session: session, onClose: onClose, onMinimize: onMinimize)
+            if !session.saveIssues.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(session.saveWarning).frame(maxWidth: .infinity, alignment: .leading)
+                    if session.saveIssues.contains(.draft) {
+                        Button(Copy.t("另存草稿…", "Save drafts…")) { session.rescueDrafts() }
+                            .accessibilityIdentifier("save-drafts")
+                    }
+                    Button(Copy.t("重试保存", "Retry save")) { session.retrySaving() }
+                        .accessibilityIdentifier("retry-save")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.danger)
+                .padding(.horizontal, 16).padding(.bottom, 6)
+            }
             ZStack(alignment: .topLeading) {
                 GeometryReader { _ in
                     HStack(spacing: 0) {
@@ -55,6 +70,16 @@ struct PanelRootView: View {
         .preferredColorScheme(session.prefs.appearance.colorScheme)
         .tint(Palette.accent)
         .symbolRenderingMode(.monochrome)
+        .alert(Copy.t("结束 \(session.tuiTitle) 会话？", "End the \(session.tuiTitle) session?"),
+               isPresented: $session.confirmTerminalEnd) {
+            Button(Copy.t("结束会话", "End session"), role: .destructive) {
+                session.resetTUISession()
+            }
+            Button(Copy.t("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(Copy.t("正在执行的终端任务会停止。只想收起窗口时，点对话区的向下箭头。",
+                        "This stops work in the terminal. Use the down arrow in Chat to keep it running."))
+        }
         .onAppear { session.refreshSetup() }
         .onChange(of: session.settingsOpen) { _, open in
             if open { session.closeClipHistory() }

@@ -7,12 +7,10 @@ import SwiftUI
 enum PanelPreview {
     @MainActor
     static func run() {
-        let root = URL(fileURLWithPath: "/tmp/dropagent-preview-root-\(UUID().uuidString)", isDirectory: true)
-        setenv("DROPAGENT_ROOT", root.path, 1)
-        try? DropAgentPaths.ensure()
-
+        DropAgentPaths.prepareDiagnostics("preview")
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(DropAgentPaths.offscreen ? .prohibited : .regular)
+        StabilityE2E.monitorOffscreen()
         let delegate = Delegate()
         app.delegate = delegate
         app.run()
@@ -22,14 +20,13 @@ enum PanelPreview {
         var session: AppSession!
         private var window: NSWindow?
         private var hosting: PaperHostView<PanelRootView>?
-        private let out = URL(fileURLWithPath: "/tmp/dropagent-preview", isDirectory: true)
+        private let out = DropAgentPaths.root.appendingPathComponent("preview", isDirectory: true)
 
         func applicationDidFinishLaunching(_ notification: Notification) {
             session = AppSession()
-            try? FileManager.default.removeItem(at: out)
             try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-            let window = NSWindow(
+            let window = DiagnosticWindow(
                 contentRect: NSRect(x: 80, y: 80, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight),
                 styleMask: LivePanelChrome.styleMask,
                 backing: .buffered,
@@ -41,13 +38,14 @@ enum PanelPreview {
             host.frame = NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight)
             window.contentView = host
             Palette.applyPaperChrome(to: window, host: host)
-            window.makeKeyAndOrderFront(nil)
+            if !DropAgentPaths.offscreen { window.makeKeyAndOrderFront(nil) }
             self.window = window
             self.hosting = host
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.captureSequence(host: host)
+                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
                 NSApp.terminate(nil)
             }
         }
@@ -593,12 +591,20 @@ enum PanelPreview {
             )
             guard bounds.width > 1, bounds.height > 1,
                   let rep = view.bitmapImageRepForCachingDisplay(in: bounds) else {
-                fputs("preview skip \(name)\n", stderr)
-                return
+                fputs("preview failed to render \(name)\n", stderr)
+                exit(1)
             }
             view.cacheDisplay(in: bounds, to: rep)
             let url = out.appendingPathComponent("\(name).png")
-            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+            do {
+                guard let png = rep.representation(using: .png, properties: [:]), !png.isEmpty else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try png.write(to: url, options: .atomic)
+            } catch {
+                fputs("preview failed to save \(name): \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
         }
     }
 }

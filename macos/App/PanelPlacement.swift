@@ -5,12 +5,14 @@ enum PanelPlacement {
     static let screenPad: CGFloat = 8
 
     static func underStatusItem(button: NSRect, visible: NSRect, size: NSSize) -> NSRect {
-        let width = min(max(LivePanelChrome.shelfOnlyMin, size.width), max(LivePanelChrome.shelfOnlyMin, visible.width - screenPad * 2))
-        let top = button.minY - 6
-        let maxHeight = max(LivePanelChrome.dockMinHeight, top - (visible.minY + screenPad))
-        let height = min(max(LivePanelChrome.dockMinHeight, size.height), maxHeight)
-        var x = button.maxX - width
-        x = min(max(visible.minX + screenPad, x), max(visible.minX + screenPad, visible.maxX - width - screenPad))
+        // AppKit can return a non-empty status button at (0, 0) before the
+        // menu bar has laid it out, or when the item is tucked behind a notch.
+        let valid = button.height > 1 && abs(button.minY - visible.maxY) <= 36
+            && button.maxX >= visible.minX && button.minX <= visible.maxX
+        let top = (valid ? button.minY : visible.maxY) - 6
+        let width = size.width
+        let height = size.height
+        let x = (valid ? button.maxX : visible.maxX) - width
         return clamp(NSRect(x: x, y: top - height, width: width, height: height), visible: visible)
     }
 
@@ -22,10 +24,11 @@ enum PanelPlacement {
     }
 
     static func clamp(_ frame: NSRect, visible: NSRect) -> NSRect {
-        let width = min(max(LivePanelChrome.shelfOnlyMin, frame.width), max(LivePanelChrome.shelfOnlyMin, visible.width - screenPad * 2))
-        let height = min(max(LivePanelChrome.dockMinHeight, frame.height), max(LivePanelChrome.dockMinHeight, visible.height - screenPad * 2))
+        let width = min(max(LivePanelChrome.panelMinWidth, frame.width), max(1, visible.width - screenPad * 2))
+        let height = min(max(LivePanelChrome.panelMinHeight, frame.height), max(1, visible.height - screenPad * 2))
         var x = frame.origin.x
-        var y = frame.origin.y
+        // Saved coordinates describe the top edge even when old heights are below the minimum.
+        var y = frame.maxY - height
         let minX = visible.minX + screenPad
         let maxX = visible.maxX - width - screenPad
         let minY = visible.minY + screenPad

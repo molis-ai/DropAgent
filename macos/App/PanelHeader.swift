@@ -130,7 +130,12 @@ struct PanelHeader: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spoken)
 
-        if session.isCapturing {
+        if session.probingRuntime && !session.hasAgent {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text(Copy.t("查找终端", "Finding runtimes")).font(.system(size: 12)).foregroundStyle(Palette.muted)
+            }
+        } else if session.isCapturing {
             chip
         } else {
             Menu {
@@ -138,6 +143,7 @@ struct PanelHeader: View {
             } label: {
                 chip
             }
+            .disabled(session.machineBusy)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .help(Copy.t("选择终端", "Choose terminal"))
@@ -147,7 +153,12 @@ struct PanelHeader: View {
 
     @ViewBuilder
     private var tuiEngineMenu: some View {
+        if session.tuiProcessRunning {
+            Button(Copy.t("结束当前会话…", "End current session…")) { session.confirmTerminalEnd = true }
+            Divider()
+        }
         Button(Copy.t("自动", "Auto")) { session.setTUIPreference(.auto) }
+            .disabled(session.tuiProcessRunning)
         Divider()
         ForEach(AgentEngine.tuiCases) { engine in
             engineMenuButton(engine)
@@ -168,14 +179,19 @@ struct PanelHeader: View {
                 } label: {
                     Text(customMenuTitle(custom, found: found, selected: selected))
                 }
+                .disabled(session.tuiProcessRunning)
             }
         }
         Divider()
+        Button(Copy.t("重新检测", "Check again")) {
+            session.refreshPresence(force: true, refreshHelp: true)
+        }.disabled(session.probingRuntime)
         Button(Copy.t("管理 Agent…", "Manage agents…")) {
             session.settingsSection = .machine
             session.settingsOpen = true
         }
         Button(Copy.t("指定可执行文件…", "Choose executable…")) { session.pickTUIExecutable() }
+            .disabled(session.tuiProcessRunning)
         ForEach(AgentEngine.tuiCases) { engine in
             Button(Copy.t("如何安装 \(engine.shortTitle)", "How to install \(engine.shortTitle)")) {
                 session.openTUIInstall(engine)
@@ -195,6 +211,7 @@ struct PanelHeader: View {
         } label: {
             Text(menuTitle(engine: engine, found: found, selected: selected))
         }
+        .disabled(session.tuiProcessRunning)
     }
 
     private func menuTitle(engine: AgentEngine, found: Bool, selected: Bool) -> String {

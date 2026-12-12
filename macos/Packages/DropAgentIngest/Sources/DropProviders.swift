@@ -5,47 +5,47 @@ import UniformTypeIdentifiers
 
 extension IngestService {
     @MainActor
-    public func admitProviders(_ providers: [NSItemProvider], capturePages: Bool = true) async -> AdmitResult {
+    public func admitProviders(_ providers: [NSItemProvider], capturePages: Bool = true, selecting: Bool = true) async -> AdmitResult {
         var urls: [URL] = []
         var admitted: [Item] = []
         var failures: [AdmitFailure] = []
         var pageCaptureIDs: [ItemID] = []
         var seenPaths = Set<String>()
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("dropagent-promise-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
         for provider in providers {
-            if let url = await DropProviders.fileOrHTTPURL(provider) {
+            if let url = await DropProviders.fileOrHTTPURL(provider, scratch: scratch) {
                 let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
                 if seenPaths.insert(key).inserted {
                     urls.append(url)
                 }
                 continue
             }
+            let payload: ClipboardPayload
             if let data = await DropProviders.imageData(provider) {
-                do {
-                    admitted.append(try admitImageData(data))
-                } catch let error as IngestError {
-                    failures.append(AdmitFailure(url: URL(fileURLWithPath: "/dropped-image"), error: error))
-                } catch {
-                    failures.append(AdmitFailure(url: URL(fileURLWithPath: "/dropped-image"), error: .unsupported))
-                }
+                payload = .image(data)
+            } else if let text = await DropProviders.string(provider) {
+                payload = .text(text)
+            } else {
+                failures.append(AdmitFailure(url: URL(fileURLWithPath: "/dropped-item"), error: .unsupported))
                 continue
             }
-            if let text = await DropProviders.string(provider) {
-                do {
-                    let outcome = try admitTextPayload(text, capturePages: capturePages)
-                    admitted.append(outcome.item)
-                    if outcome.needsPageCapture {
-                        pageCaptureIDs.append(outcome.item.id)
-                    }
-                } catch let error as IngestError {
-                    failures.append(AdmitFailure(url: URL(fileURLWithPath: "/dropped-text"), error: error))
-                } catch {
-                    failures.append(AdmitFailure(url: URL(fileURLWithPath: "/dropped-text"), error: .unsupported))
-                }
-            }
+            let result = await Task.detached(priority: .userInitiated) {
+                admitPayload(payload, capturePages: capturePages, selecting: false)
+            }.value
+            admitted += result.admitted
+            failures += result.failures
+            pageCaptureIDs += result.pageCaptureIDs
         }
-        let fromURLs = admit(urls: urls, capturePages: capturePages)
+        let files = urls
+        let fromURLs = await Task.detached(priority: .userInitiated) {
+            let temporary = Set(files.filter { $0.isFileURL && OwnedCopy.isInside($0, root: scratch) })
+            return admitFiles(files, capturePages: capturePages, selecting: false, independent: temporary)
+        }.value
+        let all = admitted + fromURLs.admitted
+        if selecting && !all.isEmpty { shelf.setSelection(Set(all.map(\.id))) }
         return AdmitResult(
-            admitted: admitted + fromURLs.admitted,
+            admitted: all,
             failures: failures + fromURLs.failures,
             pageCaptureIDs: pageCaptureIDs + fromURLs.pageCaptureIDs
         )
@@ -54,12 +54,14 @@ extension IngestService {
 
 @MainActor
 enum DropProviders {
-    static func fileOrHTTPURL(_ provider: NSItemProvider) async -> URL? {
-        if provider.canLoadObject(ofClass: URL.self), let url = try? await loadURL(provider), url.isFileURL || url.scheme == "http" || url.scheme == "https" {
+    static func fileOrHTTPURL(_ provider: NSItemProvider, scratch: URL) async -> URL? {
+        if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+           provider.canLoadObject(ofClass: URL.self), let url = try? await loadURL(provider),
+           url.isFileURL || IngestService.isHTTP(url) {
             return url
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-           let url = try? await loadFileURL(provider) {
+           let url = try? await loadFileURL(provider), url.isFileURL {
             return url
         }
         let fileTypes = provider.registeredTypeIdentifiers.filter { id in
@@ -70,13 +72,13 @@ enum DropProviders {
                 && id != UTType.image.identifier
         }
         for type in fileTypes {
-            if let url = try? await loadKeptFile(provider, type: type) {
+            if let url = try? await loadKeptFile(provider, type: type, scratch: scratch) {
                 return url
             }
         }
         if provider.canLoadObject(ofClass: NSString.self),
            let text = try? await loadString(provider),
-           let url = URL(string: text), url.scheme == "http" || url.scheme == "https" {
+           let url = IngestService.httpURL(from: text.trimmingCharacters(in: .whitespacesAndNewlines)) {
             return url
         }
         return nil
@@ -153,19 +155,18 @@ enum DropProviders {
         }
     }
 
-    private static func loadKeptFile(_ provider: NSItemProvider, type: String) async throws -> URL {
+    private static func loadKeptFile(_ provider: NSItemProvider, type: String, scratch: URL) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 guard let url else {
                     continuation.resume(throwing: error ?? IngestError.unsupported)
                     return
                 }
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("DropAgentDrop", isDirectory: true)
+                let dest = scratch
                     .appendingPathComponent(UUID().uuidString, isDirectory: true)
                     .appendingPathComponent(url.lastPathComponent)
                 do {
-                    try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                     try FileManager.default.copyItem(at: url, to: dest)
                     continuation.resume(returning: dest)
                 } catch {

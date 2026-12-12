@@ -11,7 +11,7 @@ extension AppSession {
         onPanelInteraction?()
         resignStageEditor()
         if tab == .work { paneFocus = .input }
-        if tab == .result, currentResult() == nil, let first = results.first {
+        if tab == .result, currentResult() == nil, let first = visibleResults.first {
             selectResult(first.id)
             return
         }
@@ -22,6 +22,7 @@ extension AppSession {
         onPanelInteraction?()
         let ids = Set(runningItems.map(\.id))
         guard !ids.isEmpty else { return }
+        spotlight.setText("")
         shelf.setSelection(ids)
         paneFocus = .input
         aiTab = .work
@@ -31,6 +32,7 @@ extension AppSession {
     func selectMaterial(_ id: ItemID, extending: Bool = false) {
         onPanelInteraction?()
         resignStageEditor()
+        if !shelfQuery.isEmpty { NSApp.keyWindow?.makeFirstResponder(nil) }
         let wasInput = paneFocus == .input
         paneFocus = .input
         comparingResult = false
@@ -77,11 +79,30 @@ extension AppSession {
         refresh()
     }
 
-    func selectResult(_ id: ResultID) {
+    var selectedResults: [ResultRecord] {
+        guard paneFocus == .result else { return [] }
+        return visibleResults.filter { $0.id == selectedResultID || additionalResultIDs.contains($0.id) }
+    }
+
+    func selectResult(_ id: ResultID, extending: Bool = false) {
         onPanelInteraction?()
         resignStageEditor()
         if selectedResultID != id { comparisonSourceID = nil }
-        selectedResultID = id
+        if extending && paneFocus == .result {
+            var group = Set(selectedResults.map(\.id))
+            if group.contains(id) {
+                group.remove(id)
+                if selectedResultID == id { selectedResultID = results.first(where: { group.contains($0.id) })?.id }
+            } else {
+                group.insert(id)
+                selectedResultID = id
+            }
+            additionalResultIDs = group.filter { $0 != selectedResultID }
+            if selectedResultID == nil { paneFocus = .input; comparingResult = false; return }
+        } else {
+            selectedResultID = id
+            additionalResultIDs.removeAll()
+        }
         paneFocus = .result
         aiTab = .work
         syncConfirmDrafts()
@@ -127,15 +148,27 @@ extension AppSession {
         if let part = item.parts.first, let file = existingFile(part.url) {
             return file
         }
-        if let file = existingFile(item.sourceURL) {
-            return file
-        }
+        if item.sourceURL.isFileURL { return nil }
         return SourceLink.isOpenable(item.sourceURL) ? item.sourceURL : nil
     }
 
     private func existingFile(_ url: URL) -> URL? {
         guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
+    }
+
+    func showRetainedJob(_ record: ResultRecord) {
+        let service = job
+        Task {
+            let folder = await Task.detached(priority: .userInitiated) {
+                service.retainedDirectory(for: record)
+            }.value
+            guard paneFocus == .result, selectedResultID == record.id else { return }
+            guard let folder, NSWorkspace.shared.open(folder) else {
+                errorText = Copy.t("无法确认任务目录。请检查工作区位置和文件夹权限。", "Cannot verify the job folder. Check workspace location and folder access.")
+                return
+            }
+        }
     }
 
     func reselectResultSources(_ record: ResultRecord) {
@@ -147,10 +180,12 @@ extension AppSession {
             errorText = Copy.t("原材料已不在架子上，请重新添加。", "The source materials are no longer on the shelf. Add them again.")
             return
         }
+        spotlight.setText("")
         shelf.setSelection(ids)
         paneFocus = .input
         aiTab = .work
-        errorText = nil
+        errorText = ids.count == Set(record.sourceItemIDs).count ? nil
+            : Copy.t("部分原材料已不在架子上。已选中余下材料，请补齐后再试。", "Some materials are no longer on the shelf. The remaining files are selected. Add the missing ones before retrying.")
         refresh()
     }
 
@@ -159,17 +194,30 @@ extension AppSession {
     }
 
     func hideResult(_ id: ResultID) {
-        stopStageEdit()
-        comparisonSourceID = nil
-        let index = results.firstIndex(where: { $0.id == id }) ?? 0
-        shelf.removeResults(ids: [id])
-        if selectedResultID == id {
-            let remaining = shelf.results()
-            if !remaining.isEmpty {
-                selectedResultID = remaining[min(index, remaining.count - 1)].id
+        hideResults([id])
+    }
+
+    private func hideResults(_ ids: [ResultID]) {
+        guard !ids.isEmpty, flushStageEdit() else { return }
+        let removed = Set(ids)
+        let index = visibleResults.firstIndex { removed.contains($0.id) } ?? 0
+        let retained = additionalResultIDs.subtracting(removed)
+        shelf.removeResults(ids: ids)
+        if let primary = selectedResultID, removed.contains(primary) {
+            comparisonSourceID = nil
+            let remaining = shelf.results().filter { matchesShelfQuery($0.title) }
+            if let next = remaining.first(where: { retained.contains($0.id) }) {
+                selectedResultID = next.id
+                additionalResultIDs = retained.subtracting([next.id])
             } else {
-                selectedResultID = nil
-                if paneFocus == .result {
+                selectedResultID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+            }
+            if paneFocus == .result {
+                stopStageEdit()
+                comparingResult = false
+                if selectedResultID == nil {
+                    // A repeated Delete must never spill into the previous material selection.
+                    shelf.setSelection([])
                     paneFocus = .input
                     aiTab = .work
                 }
@@ -179,8 +227,10 @@ extension AppSession {
     }
 
     func deleteResult(_ id: ResultID) {
-        if let record = shelf.result(id: id) {
-            job.deleteOwnedOutput(record)
+        guard flushStageEdit() else { return }
+        if let record = shelf.result(id: id), !job.deleteOwnedOutput(record) {
+            errorText = Copy.t("无法删除结果。请检查工作区和目录权限，或仅从列表隐藏。", "Could not delete this result. Check the workspace and permissions, or hide it from the list.")
+            return
         }
         hideResult(id)
     }
@@ -190,67 +240,70 @@ extension AppSession {
     }
 
     func hideItem(_ id: ItemID) {
-        flushStageEdit()
+        guard flushStageEdit() else { return }
         guard let item = shelf.item(id: id), item.status != .running else { return }
+        pageTasks[id]?.cancel()
         try? shelf.remove(ids: [id])
+        syncConfirmDrafts()
         refresh()
     }
 
     func deleteItem(_ id: ItemID) {
-        flushStageEdit()
+        guard flushStageEdit() else { return }
         guard let item = shelf.item(id: id), item.status != .running else { return }
-        try? ingest.deleteOwnedCopy(item)
+        if item.parts.contains(where: {
+            FileManager.default.fileExists(atPath: $0.url.path) && !OwnedCopy.isInside($0.url, root: DropAgentPaths.inbox)
+        }) {
+            errorText = Copy.t("副本在其他工作区。请切回原来的文件夹后删除，或仅从列表隐藏。",
+                               "The copy belongs to another workspace. Switch back to delete it, or hide it from this list.")
+            return
+        }
+        pageTasks[id]?.cancel()
+        do { try ingest.deleteOwnedCopy(item) }
+        catch {
+            errorText = Copy.t("无法删除副本。请检查工作区和目录权限，或仅从列表隐藏。", "Could not delete the copy. Check the workspace and permissions, or hide it from the list.")
+        }
+        syncConfirmDrafts()
         refresh()
     }
 
     func removeSelected() {
+        guard flushStageEdit() else { return }
         if paneFocus == .clipboard {
-            for id in clipSelection { deleteClip(id) }
+            for id in visibleClips.map(\.id) where clipSelection.contains(id) { deleteClip(id) }
             return
         }
-        if paneFocus == .result, let id = selectedResultID {
-            removeResult(id)
+        if paneFocus == .result {
+            hideResults(selectedResults.map(\.id))
             return
         }
         let ids = selectedItems.filter { $0.status != .running }.map(\.id)
         guard !ids.isEmpty else { return }
+        for id in ids { pageTasks[id]?.cancel() }
         try? shelf.remove(ids: ids)
         refresh()
     }
 
     func moveSelection(offset: Int) {
         stopStageEdit()
-        if paneFocus == .clipboard {
-            guard !clipRecords.isEmpty else { return }
-            let current = clipRecords.firstIndex { clipSelection.contains($0.id) } ?? -1
-            selectClipboard(clipRecords[min(clipRecords.count - 1, max(0, current + offset))].id)
-            return
+        func next<T: Identifiable>(_ rows: [T], selection: Set<T.ID>) -> T? {
+            guard !rows.isEmpty else { return nil }
+            let current = rows.firstIndex { selection.contains($0.id) } ?? (offset > 0 ? -1 : rows.count)
+            return rows[min(rows.count - 1, max(0, current + offset))]
         }
-        if paneFocus == .result, results.isEmpty == false {
-            let current = results.firstIndex(where: { $0.id == selectedResultID }) ?? (offset > 0 ? -1 : results.count)
-            let index = min(results.count - 1, max(0, current + offset))
-            selectResult(results[index].id)
-            return
-        }
-        paneFocus = .input
-        comparingResult = false
-        folderPreviewURL = nil
-        shelf.moveSelection(offset: offset)
-        if let item = selectedItems.first {
-            if item.status == .sent, canOpenTerminalTab {
-                aiTab = .tty
-                otherOpen = true
-            } else {
-                aiTab = .work
-            }
+        switch paneFocus {
+        case .clipboard:
+            if let record = next(visibleClips, selection: clipSelection) { selectClipboard(record.id) }
+        case .result:
+            if let record = next(visibleResults, selection: Set([selectedResultID].compactMap { $0 })) { selectResult(record.id) }
+        case .input:
+            if let item = next(visibleItems, selection: shelf.selection) { selectMaterial(item.id) }
         }
     }
 
     func currentResult() -> Item? {
         guard paneFocus != .clipboard else { return nil }
-        if paneFocus == .result, let record = selectedResult {
-            return record.takeawayItem()
-        }
+        if paneFocus == .result { return selectedResult?.takeawayItem() }
         return selectedItems.first { $0.status == .done || $0.status == .failed }
             ?? selectedItems.first { $0.status == .sent }
             ?? selectedItems.first

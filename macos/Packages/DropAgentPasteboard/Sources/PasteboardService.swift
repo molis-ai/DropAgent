@@ -20,7 +20,10 @@ public struct PasteboardRepresentation: Equatable, Sendable {
 }
 
 public enum PasteboardService {
+    private static let empty = PasteboardRepresentation(fileURLs: [], plainText: nil, pngData: nil, webURL: nil)
+
     public static func representation(for item: Item) -> PasteboardRepresentation {
+        guard isAvailable(item) else { return empty }
         if item.status == .done || item.status == .failed, let output = item.output {
             return representation(forOutput: output, fallback: item)
         }
@@ -31,31 +34,32 @@ public enum PasteboardService {
         representation(for: item).utis
     }
 
-    public static func copy(_ item: Item, to pasteboard: NSPasteboard = .general) {
+    @discardableResult
+    public static func copy(_ item: Item, to pasteboard: NSPasteboard = .general) -> Bool {
         copy([item], to: pasteboard)
     }
 
-    public static func copy(_ items: [Item], to pasteboard: NSPasteboard = .general) {
-        let group = items.filter { $0.status != .running }
-        if group.count <= 1 {
-            guard let item = group.first else { return }
+    @discardableResult
+    public static func copy(_ items: [Item], to pasteboard: NSPasteboard = .general) -> Bool {
+        guard !items.isEmpty, items.allSatisfy({ $0.status != .running }) else { return false }
+        if items.count == 1 {
+            let values = writers(for: representation(for: items[0]))
+            guard !values.isEmpty else { return false }
             pasteboard.clearContents()
-            pasteboard.writeObjects(writers(for: representation(for: item)))
-            return
+            return pasteboard.writeObjects(values)
         }
-        let files = fileURLs(for: group)
+        return copyFiles(fileURLs(for: items), to: pasteboard)
+    }
+
+    public static func copyFiles(_ files: [URL], to pasteboard: NSPasteboard) -> Bool {
+        guard !files.isEmpty, files.allSatisfy({ $0.isFileURL && FileManager.default.isReadableFile(atPath: $0.path) })
+        else { return false }
         pasteboard.clearContents()
-        if files.count >= 1 {
-            pasteboard.writeObjects(files as [NSURL])
-            if files.count > 1 {
-                pasteboard.setPropertyList(
-                    files.map(\.path),
-                    forType: NSPasteboard.PasteboardType(FileListWriter.filenamesType)
-                )
-            }
-            return
+        guard pasteboard.writeObjects(files as [NSURL]) else { return false }
+        if files.count > 1 {
+            pasteboard.setPropertyList(files.map(\.path), forType: NSPasteboard.PasteboardType(FileListWriter.filenamesType))
         }
-        pasteboard.writeObjects(writers(for: representation(for: group[0])))
+        return true
     }
 
     public static func export(_ item: Item) -> [NSPasteboardWriting] {
@@ -63,7 +67,7 @@ public enum PasteboardService {
     }
 
     public static func exportGroup(starting item: Item, selection: [Item]) -> [Item] {
-        guard item.status != .running else { return [] }
+        guard item.status != .running, !item.parts.isEmpty || item.output != nil else { return [] }
         let selected = selection.filter { $0.status != .running }
         if selected.contains(where: { $0.id == item.id }), selected.count > 1 {
             return selected
@@ -72,18 +76,46 @@ public enum PasteboardService {
     }
 
     public static func fileURLs(for items: [Item]) -> [URL] {
-        var seen = Set<String>()
-        var urls: [URL] = []
-        for item in items where item.status != .running {
-            for url in representation(for: item).fileURLs {
-                guard FileManager.default.fileExists(atPath: url.path) else { continue }
-                let key = url.standardizedFileURL.path
-                if seen.insert(key).inserted {
-                    urls.append(url)
-                }
+        let ready = items.filter { $0.status != .running }
+        guard !ready.isEmpty, ready.allSatisfy(isAvailable) else { return [] }
+        var files: [URL] = []
+        var names: [String] = []
+        var pending: [URL] = []
+        defer { for folder in pending { try? FileManager.default.removeItem(at: folder) } }
+        for item in ready {
+            let urls: [URL]
+            if let output = item.output, item.status == .done || item.status == .failed { urls = [output] }
+            else if item.kind == .web {
+                guard let folder = namedWebFolder(for: item, among: names) else { return [] }
+                pending.append(folder.deletingLastPathComponent())
+                urls = [folder]
+            } else { urls = item.parts.map(\.url) }
+            for url in urls {
+                let preferred = item.output == url && item.sourceURL == url ? item.title : url.lastPathComponent
+                let name = uniqueName(preferred, among: names)
+                guard safeName(name) else { return [] }
+                if name != url.lastPathComponent {
+                    guard let copy = try? copyToTemporaryFolder(url, name: name) else { return [] }
+                    pending.append(copy.deletingLastPathComponent())
+                    files.append(copy)
+                } else { files.append(url) }
+                names.append(name)
             }
         }
-        return urls
+        pending.removeAll()  // The receiver can now read these even after the drag ends.
+        return files
+    }
+
+    public static func prepareDrag(_ items: [Item]) -> (provider: NSItemProvider, urls: [URL])? {
+        guard let first = items.first else { return nil }
+        if items.count == 1 {
+            let rep = representation(for: first)
+            guard !rep.utis.isEmpty else { return nil }
+            return (provider(for: rep), rep.fileURLs)
+        }
+        let urls = fileURLs(for: items)
+        guard !urls.isEmpty else { return nil }
+        return (NSItemProvider(object: FileListWriter(urls: urls)), urls)
     }
 
     public static let shelfDragType = NSPasteboard.PasteboardType("local.dropagent.internal-shelf")
@@ -98,12 +130,12 @@ public enum PasteboardService {
     }
 
     public static func clearShelfDrag(on pasteboard: NSPasteboard = .init(name: .drag)) {
+        guard isShelfDrag(pasteboard) else { return }
         pasteboard.setString("", forType: shelfDragType)
     }
 
-    public static func attachFileListToDragPasteboard(_ urls: [URL]) {
+    public static func attachFileListToDragPasteboard(_ urls: [URL], to pb: NSPasteboard = .init(name: .drag)) {
         guard urls.count > 1 else { return }
-        let pb = NSPasteboard(name: .drag)
         pb.setPropertyList(
             urls.map(\.path),
             forType: NSPasteboard.PasteboardType(FileListWriter.filenamesType)
@@ -119,26 +151,15 @@ public enum PasteboardService {
     }
 
     public static func itemProvider(for items: [Item]) -> NSItemProvider {
-        let group = items.filter { $0.status != .running }
-        if group.count <= 1 {
-            return group.first.map { itemProvider(for: $0) } ?? NSItemProvider()
-        }
-        let files = fileURLs(for: group)
-        if files.count > 1 {
-            return NSItemProvider(object: FileListWriter(urls: files))
-        }
-        if let fileItem = group.first(where: { representation(for: $0).fileURLs.isEmpty == false }) {
-            return itemProvider(for: fileItem)
-        }
-        return itemProvider(for: group[0])
+        prepareDrag(items.filter { $0.status != .running })?.provider ?? NSItemProvider()
     }
 
     public static func itemProvider(forClipFiles urls: [URL]) -> NSItemProvider {
-        let existing = urls.filter { FileManager.default.fileExists(atPath: $0.path) }
-        if existing.count > 1 {
-            return NSItemProvider(object: FileListWriter(urls: existing))
+        guard urls.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }) else { return NSItemProvider() }
+        if urls.count > 1 {
+            return NSItemProvider(object: FileListWriter(urls: urls))
         }
-        if let url = existing.first {
+        if let url = urls.first {
             let provider = NSItemProvider()
             provider.suggestedName = url.lastPathComponent
             provider.registerObject(url as NSURL, visibility: .all)
@@ -199,9 +220,8 @@ public enum PasteboardService {
             }
             return provider
         case .files:
-            let urls = record.filePaths
-                .map { URL(fileURLWithPath: $0) }
-                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            let urls = record.filePaths.map { URL(fileURLWithPath: $0) }
+            guard urls.allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }) else { return NSItemProvider() }
             if urls.count > 1 {
                 return NSItemProvider(object: FileListWriter(urls: urls))
             }
@@ -224,7 +244,10 @@ public enum PasteboardService {
     }
 
     public static func itemProvider(for item: Item) -> NSItemProvider {
-        let rep = representation(for: item)
+        provider(for: representation(for: item))
+    }
+
+    private static func provider(for rep: PasteboardRepresentation) -> NSItemProvider {
         let provider = NSItemProvider()
         if let url = rep.fileURLs.first, FileManager.default.fileExists(atPath: url.path) {
             let type = contentType(for: url)
@@ -288,16 +311,19 @@ public enum PasteboardService {
     }
 
     private static func representation(forOutput output: URL, fallback: Item) -> PasteboardRepresentation {
-        var text: String?
-        if let body = try? String(contentsOf: output, encoding: .utf8) {
-            text = body
-        }
+        let text = inlineText(output)
+        let target: URL
+        if fallback.sourceURL == output && fallback.title != output.lastPathComponent {
+            guard safeName(fallback.title), let copy = try? copyToTemporaryFolder(output, name: fallback.title) else { return empty }
+            target = copy
+        } else { target = output }
         let png = output.pathExtension.lowercased() == "png" ? pngData(from: output) : nil
-        return PasteboardRepresentation(fileURLs: [output], plainText: text, pngData: png, webURL: fallback.kind == .url ? fallback.sourceURL : nil)
+        return PasteboardRepresentation(fileURLs: [target], plainText: text, pngData: png, webURL: fallback.kind == .url ? fallback.sourceURL : nil)
     }
 
     private static func pngData(from url: URL) -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= 24 * 1024 * 1024 else { return nil }
         if let data = try? Data(contentsOf: url), isPNG(data) {
             return data
         }
@@ -312,19 +338,27 @@ public enum PasteboardService {
         data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
     }
 
-    private static func namedWebFolder(from source: URL, title: String, id: ItemID) -> URL {
-        let dest = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DropAgentWebDrag", isDirectory: true)
-            .appendingPathComponent(id.rawValue, isDirectory: true)
-            .appendingPathComponent(webFolderName(title), isDirectory: true)
-        let fm = FileManager.default
-        try? fm.removeItem(at: dest.deletingLastPathComponent())
+    private static func inlineText(_ url: URL) -> String? {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1024 * 1024 else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    private static func namedWebFolder(for item: Item, among names: [String] = []) -> URL? {
+        guard let parent = try? temporaryFolder() else { return nil }
         do {
-            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: source, to: dest)
+            let name = uniqueName(webFolderName(item.title), among: names)
+            let dest = parent.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: false)
+            for part in item.parts {
+                guard safeName(part.name), (try? part.url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                    throw CocoaError(.fileReadInvalidFileName)
+                }
+                try FileManager.default.copyItem(at: part.url, to: dest.appendingPathComponent(part.name))
+            }
             return dest
         } catch {
-            return source
+            try? FileManager.default.removeItem(at: parent)
+            return nil
         }
     }
 
@@ -341,10 +375,9 @@ public enum PasteboardService {
         if collapsed.isEmpty || collapsed == "." || collapsed == ".." {
             return "网站"
         }
-        if collapsed.count > 120 {
-            return String(collapsed.prefix(120)).trimmingCharacters(in: CharacterSet(charactersIn: "- "))
-        }
-        return collapsed
+        var result = String(collapsed.prefix(120))
+        while result.utf8.count > 232 { result.removeLast() }
+        return result.isEmpty ? "网站" : result
     }
 
     private static func representation(forStaged item: Item) -> PasteboardRepresentation {
@@ -352,7 +385,7 @@ public enum PasteboardService {
         case .pdf, .folder, .file:
             return PasteboardRepresentation(fileURLs: item.parts.map(\.url), plainText: nil, pngData: nil, webURL: nil)
         case .markdown, .clip:
-            let text = item.parts.first.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) }
+            let text = item.parts.first.flatMap { inlineText($0.url) }
             return PasteboardRepresentation(fileURLs: item.parts.map(\.url), plainText: text, pngData: nil, webURL: nil)
         case .image:
             let png = item.parts.first.flatMap { pngData(from: $0.url) }
@@ -361,12 +394,11 @@ public enum PasteboardService {
             let text = item.sourceURL.absoluteString
             return PasteboardRepresentation(fileURLs: [], plainText: text, pngData: nil, webURL: item.sourceURL)
         case .web:
-            let inbox = item.parts.first?.url.deletingLastPathComponent()
-            let folder = inbox.map { namedWebFolder(from: $0, title: item.title, id: item.id) }
-            let md = item.parts.first { $0.name.hasSuffix(".md") }.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) }
+            guard let folder = namedWebFolder(for: item) else { return empty }
+            let md = item.parts.first { $0.name.hasSuffix(".md") }.flatMap { inlineText($0.url) }
             let png = item.parts.first { $0.name.hasSuffix(".png") }.flatMap { pngData(from: $0.url) }
             return PasteboardRepresentation(
-                fileURLs: folder.map { [$0] } ?? item.parts.map(\.url),
+                fileURLs: [folder],
                 plainText: md,
                 pngData: png,
                 webURL: item.sourceURL

@@ -9,16 +9,17 @@ public enum OwnedCopy {
         return file.hasPrefix(prefix)
     }
 
-    public static func removeIfInside(_ url: URL, root: URL) {
-        guard isInside(url, root: root) else { return }
-        try? FileManager.default.removeItem(at: url)
-    }
-
-    public static func deleteInboxCopy(_ item: Item, inboxRoot: URL) {
-        removeIfInside(inboxRoot.appendingPathComponent(item.id.rawValue, isDirectory: true), root: inboxRoot)
-        for part in item.parts {
-            removeIfInside(part.url, root: inboxRoot)
-            removeIfInside(part.url.deletingLastPathComponent(), root: inboxRoot)
-        }
+    public static func deleteInboxCopy(_ item: Item, inboxRoot: URL) throws {
+        // A workspace can be a folder the user already owns. Never infer that
+        // an arbitrary parent of a stored part belongs to DropAgent.
+        guard UUID(uuidString: item.id.rawValue) != nil, !item.parts.isEmpty else { return }
+        let fm = FileManager.default
+        let folder = inboxRoot.appendingPathComponent(item.id.rawValue, isDirectory: true)
+        guard fm.fileExists(atPath: folder.path) else { return }
+        guard isInside(folder, root: inboxRoot),
+              (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+              item.parts.allSatisfy({ !fm.fileExists(atPath: $0.url.path) || isInside($0.url, root: folder) })
+        else { throw CocoaError(.fileWriteNoPermission) }
+        try fm.removeItem(at: folder)
     }
 }

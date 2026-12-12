@@ -18,17 +18,17 @@ struct ResultPreview: View {
         if item.kind == .url {
             urlMaterials
         }
-        if item.kind == .clip {
-            stagedTextView
-        }
-        if item.kind == .markdown && item.output == nil, let body = stagedText {
-            switch StagedPreview.mode(title: item.title, body: body) {
-            case .json:
-                ResultBodyView.json(ResultJSON.pretty(body) ?? body)
-            case .markdown:
-                ResultBodyView.markdown(body, baseDirectory: stagedDirectory)
-            case .code:
-                ResultBodyView.code(body)
+        if (item.kind == .clip || item.kind == .markdown), item.output == nil, let part = item.parts.first {
+            FileTextPreview(url: part.url) { body in
+                if item.kind == .clip {
+                    Text(body).font(.system(size: 12)).textSelection(.enabled)
+                } else {
+                    switch StagedPreview.mode(title: item.title, body: body) {
+                    case .json: ResultBodyView.json(ResultJSON.pretty(body) ?? body)
+                    case .markdown: ResultBodyView.markdown(body, baseDirectory: part.url.deletingLastPathComponent())
+                    case .code: ResultBodyView.code(body)
+                    }
+                }
             }
         }
         if item.kind == .folder {
@@ -40,16 +40,18 @@ struct ResultPreview: View {
                 .foregroundStyle(Palette.faint)
         }
         if item.kind == .file && item.output == nil && item.status != .done {
-            if PanelInspect.htmlURL(item) != nil {
-                htmlReadable
+            if let url = PanelInspect.htmlURL(item) {
+                FileTextPreview(url: url) { htmlExtracted($0, baseURL: url) }
+            } else if let url = item.parts.first?.url, url.pathExtension.lowercased() == "rtf" {
+                FileTextPreview(url: url) { Text($0).textSelection(.enabled) }
             } else {
                 Text(Copy.t("这是文件，拖出到其他应用打开。", "This is a file. Drag it out to open elsewhere."))
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.faint)
             }
         }
-        if let output = item.output, let body = try? String(contentsOf: output, encoding: .utf8) {
-            resultDocument(body, output: output)
+        if let output = item.output {
+            FileTextPreview(url: output) { resultDocument($0, output: output) }
         } else if item.status == .sent {
             Text(Copy.t("材料已送进终端。在「终端」里继续说。", "This material is in the terminal. Keep talking there."))
                 .font(.system(size: 11))
@@ -70,17 +72,6 @@ struct ResultPreview: View {
     }
 
     @ViewBuilder
-    private var htmlReadable: some View {
-        if let url = PanelInspect.htmlURL(item), let raw = try? String(contentsOf: url, encoding: .utf8) {
-            htmlExtracted(raw, baseURL: url)
-        } else {
-            Text(Copy.t("这是文件，拖出到其他应用打开。", "This is a file. Drag it out to open elsewhere."))
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.faint)
-        }
-    }
-
-    @ViewBuilder
     private func htmlExtracted(_ raw: String, baseURL: URL) -> some View {
         let markdown = ReadableHTML.markdown(from: raw, baseURL: baseURL)
         if markdown.isEmpty {
@@ -97,40 +88,12 @@ struct ResultPreview: View {
         }
     }
 
-    private var stagedDirectory: URL? {
-        item.parts.first?.url.deletingLastPathComponent()
-    }
-
     @ViewBuilder
     private var imagePreview: some View {
-        if let url = imageURL, let image = NSImage(contentsOf: url) {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFit()
-                .frame(maxHeight: expanded ? 480 : 220)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.line))
-                .accessibilityLabel(Copy.t("图片 \(item.title)", "Image \(item.title)"))
-                .padding(.bottom, 4)
-        } else {
-            Text(Copy.t("这张图打不开。可以拖出到其他应用查看。", "This image cannot be opened. Drag it out to view elsewhere."))
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.warning)
+        if let url = item.parts.first?.url {
+            FileImagePreview(url: url, height: expanded ? 480 : 220, label: Copy.t("图片 \(item.title)", "Image \(item.title)"))
                 .padding(.bottom, 4)
         }
-    }
-
-    private var imageURL: URL? {
-        let imagePart = item.parts.first { part in
-            let ext = part.name.lowercased()
-            return ext.hasSuffix(".png") || ext.hasSuffix(".jpg") || ext.hasSuffix(".jpeg")
-                || ext.hasSuffix(".gif") || ext.hasSuffix(".webp") || ext.hasSuffix(".tif")
-                || ext.hasSuffix(".tiff") || ext.hasSuffix(".heic")
-        }
-        if let imagePart { return imagePart.url }
-        if item.sourceURL.isFileURL { return item.sourceURL }
-        return nil
     }
 
     @ViewBuilder
@@ -145,33 +108,6 @@ struct ResultPreview: View {
                 .foregroundStyle(Palette.faint)
         }
         .padding(.bottom, 4)
-    }
-
-    @ViewBuilder
-    private var stagedTextView: some View {
-        if let body = stagedText {
-            Text(body)
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.text)
-                .textSelection(.enabled)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 4)
-        }
-    }
-
-    private var stagedText: String? {
-        let part = item.parts.first { part in
-            let lower = part.name.lowercased()
-            return lower.hasSuffix(".txt") || lower.hasSuffix(".md") || lower.hasSuffix(".markdown")
-                || lower.hasSuffix(".json") || lower.hasSuffix(".swift") || lower.hasSuffix(".py")
-                || lower.hasSuffix(".yaml") || lower.hasSuffix(".yml") || lower.hasSuffix(".xml")
-                || lower.hasSuffix(".css")
-        } ?? item.parts.first
-        guard let part, let body = try? String(contentsOf: part.url, encoding: .utf8) else { return nil }
-        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
     }
 
     @ViewBuilder
@@ -222,47 +158,39 @@ struct ResultPreview: View {
             .map { $0 }
     }
 
+    private var displayedPageEvent: String {
+        let labels = [
+            "网页需要登录或授权，请在浏览器复制正文": "Sign-in or access required. Copy the article from your browser.",
+            "链接未返回可读取的网页": "No readable web page at this link.",
+            "网页加载超时": "Page load timed out.",
+            "正文没拉下来": "Could not fetch the article.",
+            "正文未抓到": "No readable article was found.",
+            "截图未抓到": "No screenshot was captured.",
+            "抓取已中断": "Capture was interrupted.",
+            "无法保存网页，请检查目录权限和可用空间": "Could not save the page. Check folder access and free space.",
+            Item.pendingPageEvent: "Loading page…"
+        ]
+        return item.event.components(separatedBy: " · ").map { Copy.t($0, labels[$0] ?? $0) }.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private var webMaterials: some View {
         VStack(alignment: .leading, spacing: 6) {
             SourceLinkText(url: item.sourceURL, size: 12)
             if item.event.isEmpty == false {
-                Text(item.event)
+                Text(displayedPageEvent)
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.warning)
             }
-            if let png = item.parts.first(where: { $0.name.hasSuffix(".png") }),
-               let image = NSImage(contentsOf: png.url)
-            {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 140)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.line))
-                    .accessibilityLabel(Copy.t("页面截图", "Page screenshot"))
+            if let png = item.parts.first(where: { $0.name.hasSuffix(".png") }) {
+                FileImagePreview(url: png.url, height: expanded ? 300 : 140, label: Copy.t("页面截图", "Page screenshot"))
             }
-            if let display = webBodyText {
-                ResultBodyView.markdown(display, baseDirectory: webMarkdownDirectory)
+            if let md = item.parts.first(where: { $0.name.hasSuffix(".md") }) {
+                FileTextPreview(url: md.url) { body in
+                    ResultBodyView.markdown(body, baseDirectory: md.url.deletingLastPathComponent())
+                }
             }
         }
         .padding(.bottom, 4)
-    }
-
-    private var webBodyText: String? {
-        guard let md = item.parts.first(where: { $0.name.hasSuffix(".md") }),
-              let body = try? String(contentsOf: md.url, encoding: .utf8)
-        else { return nil }
-        var display = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if display.hasPrefix(item.title) {
-            let rest = display.dropFirst(item.title.count).trimmingCharacters(in: .whitespacesAndNewlines)
-            if rest.isEmpty == false { display = rest }
-        }
-        return display.isEmpty ? nil : display
-    }
-
-    private var webMarkdownDirectory: URL? {
-        item.parts.first(where: { $0.name.hasSuffix(".md") })?.url.deletingLastPathComponent()
     }
 }

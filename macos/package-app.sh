@@ -8,7 +8,11 @@ case "$BUILD_CONFIGURATION" in
   debug|release) ;;
   *) echo "DROPAGENT_CONFIGURATION must be debug or release" >&2; exit 1 ;;
 esac
-swift build --configuration "$BUILD_CONFIGURATION" --product DropAgent
+if [[ "${DROPAGENT_VARIANT:-}" == local ]]; then
+  swift build --jobs 1 --configuration "$BUILD_CONFIGURATION" --product DropAgent
+else
+  swift build --configuration "$BUILD_CONFIGURATION" --product DropAgent
+fi
 BIN_DIR="$(swift build --configuration "$BUILD_CONFIGURATION" --show-bin-path)"
 
 APP="$ROOT/dist/DropAgent.app"
@@ -16,14 +20,18 @@ BUNDLE_ID="local.dropagent"
 if [[ "${DROPAGENT_VARIANT:-}" == "review" ]]; then
   APP="$ROOT/dist/DropAgent Review.app"
   BUNDLE_ID="local.dropagent.review"
+elif [[ "${DROPAGENT_VARIANT:-}" == "local" ]]; then
+  APP="$ROOT/dist/DropAgent Local.app"
+  BUNDLE_ID="local.dropagent.daily"
 fi
 BIN="$BIN_DIR/DropAgent"
 mkdir -p "$APP/Contents/MacOS"
 cp "$ROOT/App/Info.plist" "$APP/Contents/Info.plist"
-if [[ "$BUNDLE_ID" == "local.dropagent.review" ]]; then
+if [[ "$BUNDLE_ID" != "local.dropagent" ]]; then
+  DISPLAY_NAME="$(basename "$APP" .app)"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleName DropAgent Review" "$APP/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName DropAgent Review" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName $DISPLAY_NAME" "$APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME" "$APP/Contents/Info.plist"
 fi
 cp "$BIN" "$APP/Contents/MacOS/DropAgent"
 chmod +x "$APP/Contents/MacOS/DropAgent"
@@ -51,7 +59,10 @@ iconutil -c icns "$ICONSET" -o "$ICNS"
 rm -rf "$ICONSET" "$ICON_PNG"
 
 ENT="$ROOT/App/DropAgent.entitlements"
-IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
+IDENTITY=""
+if [[ "$BUNDLE_ID" == "local.dropagent" ]]; then
+  IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
+fi
 
 if [[ -n "${IDENTITY:-}" ]]; then
   codesign --force --sign "$IDENTITY" --options runtime --timestamp \
@@ -59,7 +70,7 @@ if [[ -n "${IDENTITY:-}" ]]; then
   echo "signed Developer ID: $IDENTITY"
 else
   codesign --force --sign - --entitlements "$ENT" --identifier "$BUNDLE_ID" "$APP"
-  echo "signed adhoc $BUNDLE_ID (no Developer ID Application identity)"
+  echo "signed adhoc $BUNDLE_ID"
 fi
 
 echo "$APP"

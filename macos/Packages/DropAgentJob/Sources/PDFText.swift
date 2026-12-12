@@ -10,9 +10,9 @@ public enum PDFText: Sendable {
     public static let emptyCopy = "这份 PDF 没有可选中的文字。"
 
     public static func pages(url: URL) async throws -> [String] {
-        try await MainActor.run {
-            try pagesSync(url: url)
-        }
+        // This document belongs only to the extraction task, never the displayed PDFView.
+        try Task.checkCancellation()
+        return try pagesSync(url: url)
     }
 
     public static func markdown(files: [(name: String, pages: [String])]) -> String {
@@ -39,7 +39,7 @@ public enum PDFText: Sendable {
                     lines.append(named ? "### 第 \(index + 1) 页" : "## 第 \(index + 1) 页")
                     lines.append("")
                 }
-                lines.append(text)
+                lines.append(text.isEmpty ? "本页没有可选中的文字。" : text)
                 if index < file.pages.count - 1 {
                     lines.append("")
                 }
@@ -57,10 +57,10 @@ public enum PDFText: Sendable {
         if document.isLocked { throw PDFTextError.locked }
         var pages: [String] = []
         for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else { continue }
-            let text = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty == false { pages.append(text) }
+            try Task.checkCancellation()
+            guard let page = document.page(at: index) else { throw PDFTextError.unreadable }
+            pages.append((page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return pages
+        return pages.allSatisfy(\.isEmpty) ? [] : pages
     }
 }

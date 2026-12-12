@@ -31,7 +31,7 @@ enum ResultBodyView {
         compact: Bool = false,
         wrapWidth: CGFloat? = nil
     ) -> some View {
-        VStack(alignment: .leading, spacing: compact ? 6 : 13) {
+        LazyVStack(alignment: .leading, spacing: compact ? 6 : 13) {
             ForEach(Array(ResultMarkdown.blocks(body).enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .heading(let level, let text):

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 struct SpotlightHit: Identifiable, Equatable {
@@ -23,19 +24,14 @@ final class SpotlightSearch: ObservableObject {
     }
 
     func setText(_ value: String) {
+        stop()
         text = value
-        debounce?.cancel()
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 2 else {
-            generation += 1
-            hits = []
-            gathering = false
-            return
-        }
+        guard trimmed.count >= 2 else { return }
         debounce = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 160_000_000)
             guard Task.isCancelled == false else { return }
-            start(trimmed)
+            await start(trimmed)
         }
     }
 
@@ -54,9 +50,10 @@ final class SpotlightSearch: ObservableObject {
         return "kMDItemDisplayName == \"*\(escaped)*\"cd || kMDItemFSName == \"*\(escaped)*\"cd"
     }
 
-    nonisolated static func collect(query: String, roots: [URL], limit: Int = 24) -> [SpotlightHit] {
+    nonisolated static func collect(query: String, roots: [URL], limit: Int = 24, indexRoot: URL? = nil) -> [SpotlightHit] {
         var byPath: [String: SpotlightHit] = [:]
-        for path in mdfindPaths(query: query) {
+        for path in indexRoot.map({ mdfindPaths(query: query, root: $0, limit: limit) }) ?? [] {
+            if Task.isCancelled { return [] }
             if let hit = hit(fromPath: path) {
                 byPath[hit.path] = hit
             }
@@ -80,19 +77,19 @@ final class SpotlightSearch: ObservableObject {
         }
     }
 
-    private func start(_ raw: String) {
-        generation += 1
+    private func start(_ raw: String) async {
         let gen = generation
         gathering = true
-        let roots = Self.defaultRoots()
-        Task.detached(priority: .userInitiated) {
-            let found = SpotlightSearch.collect(query: raw, roots: roots)
-            await MainActor.run {
-                guard self.generation == gen else { return }
-                self.hits = found
-                self.gathering = false
-            }
+        let test = CommandLine.arguments.contains("--e2e") || CommandLine.arguments.contains("--preview")
+        let roots = test ? [DropAgentPaths.root.appendingPathComponent("SearchBox")] : Self.defaultRoots()
+        let index = test ? roots.first : FileManager.default.homeDirectoryForCurrentUser
+        let lookup = Task.detached(priority: .userInitiated) {
+            SpotlightSearch.collect(query: raw, roots: roots, indexRoot: index)
         }
+        let found = await withTaskCancellationHandler { await lookup.value } onCancel: { lookup.cancel() }
+        guard !Task.isCancelled, generation == gen else { return }
+        hits = found
+        gathering = false
     }
 
     nonisolated static func defaultRoots() -> [URL] {
@@ -110,26 +107,38 @@ final class SpotlightSearch: ObservableObject {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 
-    nonisolated private static func mdfindPaths(query: String) -> [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+    nonisolated private static func mdfindPaths(query: String, root: URL, limit: Int) -> [String] {
+        guard !Task.isCancelled else { return [] }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-        process.arguments = ["-onlyin", home, spotlightQuery(for: query)]
+        process.arguments = ["-0", "-onlyin", root.path, spotlightQuery(for: query)]
         let out = Pipe()
         process.standardOutput = out
-        process.standardError = Pipe()
-        do {
-            try process.run()
-        } catch {
-            return []
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return [] }
+        let reader = out.fileHandleForReading
+        defer {
+            if process.isRunning { process.terminate() }
+            try? reader.close()
         }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return [] }
-        return String(data: data, encoding: .utf8)?
-            .split(whereSeparator: \.isNewline)
-            .map(String.init)
-            .filter { $0.isEmpty == false } ?? []
+        let end = ProcessInfo.processInfo.systemUptime + 3
+        var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var buffer = [UInt8](repeating: 0, count: 8192)
+        var paths = [String]()
+        var pending = Data()
+        while !Task.isCancelled && ProcessInfo.processInfo.systemUptime < end && paths.count < limit * 3 {
+            let ready = poll(&descriptor, 1, 80)
+            if ready == 0 { continue }
+            if ready < 0 { break }
+            let size = Darwin.read(descriptor.fd, &buffer, buffer.count)
+            guard size > 0 else { break }
+            pending.append(contentsOf: buffer.prefix(size))
+            while let end = pending.firstIndex(of: 0) {
+                if let path = String(data: pending[..<end], encoding: .utf8), !path.isEmpty { paths.append(path) }
+                pending.removeSubrange(...end)
+            }
+        }
+        return paths
     }
 
     nonisolated private static let skipNames: Set<String> = [
@@ -150,6 +159,7 @@ final class SpotlightSearch: ObservableObject {
             ) else { continue }
             let rootCount = root.pathComponents.count
             while let url = enumerator.nextObject() as? URL {
+                if Task.isCancelled { return [] }
                 if hits.count >= limit { break }
                 let name = url.lastPathComponent
                 let values = try? url.resourceValues(forKeys: [.isDirectoryKey])

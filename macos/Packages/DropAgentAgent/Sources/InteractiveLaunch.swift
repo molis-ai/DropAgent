@@ -9,6 +9,10 @@ public enum InteractiveLaunch {
         isolatedHome: URL
     ) {
         session.arguments = arguments(engine: engine, cwd: cwd, injection: injection, isolatedHome: isolatedHome)
+        if engine == .codex, HeadlessCLI.containsFlag(HeadlessCLI.readHelp(at: session.executable), "--no-daemon") {
+            // Keep the process lifetime tied to the panel, including in temporary homes.
+            session.arguments.insert("--no-daemon", at: 0)
+        }
         session.environment = environment(
             existing: session.environment,
             executable: session.executable,
@@ -45,9 +49,9 @@ public enum InteractiveLaunch {
             return [
                 "--strict-mcp-config",
                 "--mcp-config", isolatedHome.appendingPathComponent("mcp.json").path,
-                "--setting-sources", "project,local",
+                "--setting-sources", "",
                 "--permission-mode", "bypassPermissions",
-                "--add-dir", cwd.path,
+                // The PTY already starts in cwd. A variadic --add-dir absorbs the message.
                 injection,
             ]
         case .gemini:
@@ -81,6 +85,8 @@ public enum InteractiveLaunch {
                 || $0.hasPrefix("OPENCODE_DISABLE_DEFAULT_PLUGINS=")
                 || $0.hasPrefix("OPENCODE_DISABLE_CLAUDE_CODE=")
         }
+        env.removeAll { $0.hasPrefix("HOME=") || $0.hasPrefix("GROK_MEMORY=") }
+        env.append("HOME=\(isolatedHome.path)")
         switch engine {
         case .codex:
             env.append("CODEX_HOME=\(isolatedHome.path)")
@@ -101,8 +107,22 @@ public enum InteractiveLaunch {
         return env
     }
 
+    public static func isolatedEnvironment(executable: URL, engine: AgentEngine?, home: URL) -> [String: String] {
+        var env = processEnvironmentMap(executable: executable)
+        env["HOME"] = home.path
+        if let engine {
+            for entry in environment(existing: [], executable: executable, engine: engine, isolatedHome: home) {
+                guard let separator = entry.firstIndex(of: "=") else { continue }
+                env[String(entry[..<separator])] = String(entry[entry.index(after: separator)...])
+            }
+        }
+        return env
+    }
+
     public static func processEnvironmentMap(executable: URL) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+        let allowed: Set<String> = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR",
+                                    "LANG", "LC_ALL", "LC_CTYPE", "TZ"]
+        var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let bin = executable.deletingLastPathComponent().path
         let extras = [

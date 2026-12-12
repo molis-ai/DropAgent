@@ -6,9 +6,101 @@ import Foundation
 
 extension AppSession {
     func admit(urls: [URL]) {
-        follow(ingest.admit(urls: urls))
-        aiTab = .work
+        loadFiles(urls)
         finishExternalDrag()
+    }
+
+    // Keep fast single-item drops synchronous, but do not hash files or walk
+    // folders on the UI thread. A later click owns focus when a copy finishes.
+    func needsBackgroundCopy(_ urls: [URL]) -> Bool {
+        guard urls.count == 1, let url = urls.first else { return true }
+        guard url.isFileURL else { return false }
+        if url.hasDirectoryPath { return true }
+        let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey, .volumeIsLocalKey])
+        return info?.isDirectory == true || info?.volumeIsLocal != true || (info?.fileSize ?? .max) > 262_144
+    }
+
+    func needsBackgroundCopy(_ payload: ClipboardPayload) -> Bool {
+        switch payload {
+        case .files(let urls): return needsBackgroundCopy(urls)
+        case .text(let text): return text.utf8.count > 262_144
+        case .image(let data): return data.count > 262_144
+        case .empty: return false
+        }
+    }
+
+    // Snapshot before any provider, Finder request, or background copy can suspend.
+    func importFocus(automatic: Bool = false) -> () -> Bool {
+        let original = shelf.selection
+        let activeResult = selectedResultID
+        let focus = paneFocus
+        let clip = clipSelection
+        let wasEditing = stageEditing
+        let draft = shortcutDraft
+        let preserveFocus = automatic && (importsInProgress > 0 || stageEditing || settingsOpen || otherOpen || paneFocus != .input ||
+                                         selectedItems.contains { $0.status == .confirm || $0.status == .running })
+        if !preserveFocus { importGeneration += 1 }
+        let generation = importGeneration
+        let query = shelfQuery
+        let inSettings = settingsOpen
+        let inTerminal = otherOpen
+        return { [weak self] in
+            guard let self else { return false }
+            return !preserveFocus && generation == importGeneration && shelf.selection == original &&
+                paneFocus == focus && activeResult == selectedResultID && clip == clipSelection &&
+                draft == shortcutDraft && wasEditing == stageEditing &&
+                query == shelfQuery && inSettings == settingsOpen && inTerminal == otherOpen
+        }
+    }
+
+    func finishAdmission(_ result: AdmitResult, selecting current: Bool, wheel: WheelAction? = nil) {
+        if current && !result.admitted.isEmpty {
+            shelf.setSelection(Set(result.admitted.map(\.id)))
+            aiTab = .work
+            if !shelfQuery.isEmpty { spotlight.setText("") }
+            follow(result)
+            syncConfirmDrafts()
+        } else {
+            note(result)
+            refresh()
+            followPageCaptures(result)
+        }
+        guard let wheel, result.failures.isEmpty else { return }
+        if !current && wheel == .shelf { return }
+        if !current && wheel == .send {
+            errorText = Copy.t("选择已变化，副本已保留。请重新发送。", "Selection changed. Copies kept. Send again when ready.")
+            return
+        }
+        routeWheel(result, action: wheel)
+    }
+
+    func loadFiles(_ urls: [URL], capture: Bool = true, resultTitles: [String]? = nil,
+                   automatic: Bool = false, wheel: WheelAction? = nil) {
+        guard !urls.isEmpty else { return }
+        let service = ingest
+        let canFollow = importFocus(automatic: automatic)
+        let change = lastPasteboardChange
+        if automatic { autoStaged = (change, urls, []) }
+        let copy: @Sendable () -> AdmitResult = {
+            if let resultTitles { return service.admitResults(urls, titles: resultTitles, selecting: false) }
+            return service.admit(urls: urls, capturePages: capture, selecting: false)
+        }
+        func complete(_ result: AdmitResult) {
+            if automatic && autoStaged?.change == change {
+                autoStaged = result.failures.isEmpty ? (change, urls, result.admitted.map(\.id)) : nil
+            }
+            finishAdmission(result, selecting: canFollow(), wheel: wheel)
+        }
+        if needsBackgroundCopy(urls) {
+            importsInProgress += 1
+            Task {
+                let result = await Task.detached(priority: .userInitiated, operation: copy).value
+                importsInProgress -= 1
+                complete(result)
+            }
+        } else {
+            complete(copy())
+        }
     }
 
     func pickFilesToAdmit() {
@@ -27,21 +119,28 @@ extension AppSession {
     }
 
     func admitSpotlight(_ hit: SpotlightHit) {
-        admit(urls: [hit.url])
         spotlight.setText("")
+        admit(urls: [hit.url])
     }
 
-    func beginShelfDrag(ids: [ItemID]) {
-        flushStageEdit()
+    @discardableResult
+    func beginShelfDrag(ids: [ItemID]) -> Bool {
+        guard flushStageEdit() else { return false }
+        guard !ids.isEmpty else { return false }
+        shelfDragGeneration &+= 1
         shelfDragIDs = ids
-        PasteboardService.markShelfDrag()
+        PasteboardService.markShelfDrag(on: dragBoard)
+        return true
     }
 
     func endShelfDrag() {
-        PasteboardService.clearShelfDrag()
+        guard isShelfDrag else { return }
+        let generation = shelfDragGeneration
+        PasteboardService.clearShelfDrag(on: dragBoard)
         DispatchQueue.main.async { [weak self] in
-            self?.shelfDragIDs = []
-            PasteboardService.clearShelfDrag()
+            guard let self, self.shelfDragGeneration == generation else { return }
+            self.shelfDragIDs = []
+            PasteboardService.clearShelfDrag(on: self.dragBoard)
         }
     }
 
@@ -54,7 +153,7 @@ extension AppSession {
             finishExternalDrag()
             return
         }
-        if isShelfDrag || PasteboardService.isShelfDrag() {
+        if isShelfDrag || PasteboardService.isShelfDrag(dragBoard) {
             finishExternalDrag()
             return
         }
@@ -62,14 +161,19 @@ extension AppSession {
             finishExternalDrag()
             return
         }
-        let fallback = ClipboardPayload.from(pasteboard: NSPasteboard(name: .drag))
+        let fallback = ClipboardPayload.from(pasteboard: dragBoard)
+        let canFollow = importFocus()
+        importsInProgress += 1
         Task {
-            var result = await ingest.admitProviders(providers)
+            defer { importsInProgress -= 1 }
+            let service = ingest
+            var result = await service.admitProviders(providers, selecting: false)
             if result.admitted.isEmpty, fallback != .empty {
-                result = ingest.admitPayload(fallback)
+                result = await Task.detached(priority: .userInitiated) {
+                    service.admitPayload(fallback, selecting: false)
+                }.value
             }
-            follow(result)
-            aiTab = .work
+            finishAdmission(result, selecting: canFollow())
             finishExternalDrag()
         }
     }
@@ -92,9 +196,31 @@ extension AppSession {
     }
 
     func admitPayload(_ payload: ClipboardPayload) {
-        follow(ingest.admitPayload(payload))
-        aiTab = .work
+        loadPayload(payload)
         finishExternalDrag()
+    }
+
+    private func loadPayload(_ payload: ClipboardPayload, wheel: WheelAction? = nil) {
+        let capture = wheel != .send
+        if case .files(let urls) = payload {
+            loadFiles(urls, capture: capture, wheel: wheel)
+            return
+        }
+        let canFollow = importFocus()
+        let service = ingest
+        let copy: @Sendable () -> AdmitResult = {
+            service.admitPayload(payload, capturePages: capture, selecting: false)
+        }
+        if needsBackgroundCopy(payload) {
+            importsInProgress += 1
+            Task {
+                let result = await Task.detached(priority: .userInitiated, operation: copy).value
+                importsInProgress -= 1
+                finishAdmission(result, selecting: canFollow(), wheel: wheel)
+            }
+        } else {
+            finishAdmission(copy(), selecting: canFollow(), wheel: wheel)
+        }
     }
 
     func admitFromWheel(_ payload: ClipboardPayload, action: WheelAction) {
@@ -118,13 +244,13 @@ extension AppSession {
             }
             return
         }
-        let capturePages = action != .send
-        let result = ingest.admitPayload(payload, capturePages: capturePages)
-        follow(result)
-        let ids = result.admitted.map(\.id)
+        loadPayload(payload, wheel: action)
         finishExternalDrag()
-        guard ids.isEmpty == false else { return }
-        shelf.setSelection(Set(ids))
+    }
+
+    private func routeWheel(_ result: AdmitResult, action: WheelAction) {
+        let ids = result.admitted.map(\.id)
+        guard !ids.isEmpty else { return }
         switch action {
         case .shelf:
             aiTab = .work
@@ -141,31 +267,35 @@ extension AppSession {
     }
 
     func admitToTUI(urls: [URL]) {
-        let result = ingest.admit(urls: urls, capturePages: false)
-        follow(result)
-        let ids = result.admitted.map(\.id)
-        shelf.setSelection(Set(ids))
-        if hasAgent {
-            sendToTUI(itemIDs: ids)
-        } else {
-            errorText = Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
-            aiTab = .work
-        }
+        loadFiles(urls, capture: false, wheel: .send)
     }
 
-    func pasteFromClipboard(_ clipboard: any ClipboardReading = SystemClipboard()) {
-        let payload = clipboard.read()
+    func pasteFromClipboard(_ clipboard: (any ClipboardReading)? = nil) {
+        if clipboard == nil, ClipPasteboard.isIgnored(clipboardBoard) {
+            errorText = Copy.t("剪贴板内容已标记为私密，未添加。", "Private clipboard content was not added.")
+            return
+        }
+        let payload = clipboard?.read() ?? ClipboardPayload.from(pasteboard: clipboardBoard)
+        if case .files(let urls) = payload {
+            if clipboard == nil, let pending = autoStaged, pending.change == clipboardBoard.changeCount,
+               pending.urls == urls,
+               pending.ids.allSatisfy({ shelf.item(id: $0) != nil }) {
+                if pending.ids.isEmpty { return }
+                shelf.setSelection(Set(pending.ids))
+                paneFocus = .input
+                syncConfirmDrafts()
+                refresh()
+                return
+            }
+            if clipboard == nil { lastPasteboardChange = clipboardBoard.changeCount }
+            loadFiles(urls)
+            return
+        }
         if case .empty = payload {
             errorText = human(IngestError.emptyClipboard)
             return
         }
-        let result = ingest.admitPayload(payload)
-        if result.admitted.isEmpty {
-            errorText = human(result.failures.first?.error ?? IngestError.unsupported)
-            return
-        }
-        follow(result)
-        aiTab = .work
+        loadPayload(payload)
     }
 
     func follow(_ result: AdmitResult) {
@@ -182,12 +312,26 @@ extension AppSession {
     }
 
     private func followPageCaptures(_ result: AdmitResult) {
-        let ids = result.pageCaptureIDs
-        guard ids.isEmpty == false else { return }
-        Task {
-            await ingest.captureDroppedPages(ids: ids)
-            refresh()
+        for id in result.pageCaptureIDs {
+            guard pageTasks[id] == nil else { continue }
+            let service = ingest
+            pageTasks[id] = Task { [weak self] in
+                await service.captureDroppedPages(ids: [id])
+                guard let self else { return }
+                self.pageTasks[id] = nil
+                self.refresh()
+            }
         }
+    }
+
+    func retryPage(_ item: Item) {
+        guard let live = shelf.item(id: item.id), live.kind == .web, !live.isAwaitingPage,
+              live.status != .running, live.status != .confirm, pageTasks[item.id] == nil,
+              !Set(live.parts.map(\.name)).isSuperset(of: ["page.md", "snapshot.png"]),
+              flushStageEdit() else { return }
+        guard (try? shelf.patch(id: item.id, mutate: { $0.event = IngestService.pageCapturePendingEvent })) != nil else { return }
+        followPageCaptures(AdmitResult(admitted: [], failures: [], pageCaptureIDs: [item.id]))
+        refresh()
     }
 
     private func note(_ result: AdmitResult) {

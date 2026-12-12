@@ -60,16 +60,16 @@ struct WorkbenchSidebar: View {
                                     let item = record.takeawayItem()
                                     WorkbenchFileRow(
                                         item: item,
-                                        selected: session.paneFocus == .result && session.selectedResultID == record.id,
+                                        selected: session.paneFocus == .result && (session.selectedResultID == record.id || session.additionalResultIDs.contains(record.id)),
                                         isResult: true,
                                         caption: record.timeLabel,
-                                        group: [],
-                                        onSelect: { _ in session.selectResult(record.id) },
+                                        group: session.resultItemsForDelivery,
+                                        onSelect: { session.selectResult(record.id, extending: $0) },
                                         onOpen: { session.openItem(item) },
                                         onCopy: { session.copyItem(item) },
                                         onHide: { session.hideResult(record.id) },
                                         onDelete: { session.deleteResult(record.id) },
-                                        onBeginDrag: { session.beginShelfDrag(ids: [item.id]) }
+                                        session: session
                                     )
                                     .id("result-" + record.id.rawValue)
                                 }
@@ -85,9 +85,22 @@ struct WorkbenchSidebar: View {
                         ) { session.clipboardExpanded.toggle() }
                         .padding(.top, session.results.isEmpty ? 16 : 8)
                         if session.clipboardExpanded || listingQuery {
-                            if session.clipRecords.isEmpty {
-                                emptyLine(Copy.t("复制的文字、链接与图片会留在这里", "Copied text, links, and images appear here"))
-                            } else if session.visibleClips.isEmpty {
+                            if session.oversizedClipboard {
+                                Button { session.pasteFromClipboard() } label: {
+                                    Label(Copy.t("内容过大，未记录。直接粘贴", "Too large for history. Paste now"), systemImage: "doc.on.clipboard")
+                                        .font(.system(size: 11))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .foregroundStyle(Palette.accent)
+                                        .padding(.vertical, 4)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("paste-oversized-clip")
+                            }
+                            if session.clipRecords.isEmpty && !session.oversizedClipboard {
+                                emptyLine(session.prefs.observeClipboard
+                                        ? Copy.t("复制的文字、链接与图片会留在这里", "Copied text, links, and images appear here")
+                                        : Copy.t("已暂停记录，可在设置中开启", "Recording paused. Enable it in Settings."))
+                            } else if session.visibleClips.isEmpty && !session.oversizedClipboard {
                                 emptyLine(Copy.t("没有叫这个名字的记录", "No clipboard rows match this search"))
                             }
                             ForEach(Array(session.visibleClips.prefix(listingQuery || allClips ? 10 : 3))) { record in
@@ -117,11 +130,17 @@ struct WorkbenchSidebar: View {
                 .onChange(of: session.results.count) { _, count in if count > 0 { session.resultsExpanded = true } }
             }
             HStack {
-                Text(session.paneFocus == .input && session.selectedItems.count > 1
-                    ? Copy.t("已选 \(session.selectedItems.count) 份材料", "\(session.selectedItems.count) files selected")
-                    : Copy.t("副本工作区", "Working copies"))
+                if session.importsInProgress > 0 {
+                    ProgressView().controlSize(.mini)
+                    Text(Copy.t("正在复制…", "Copying…"))
+                } else {
+                    Text(session.paneFocus == .input && session.selectedItems.count > 1
+                        ? Copy.t("已选 \(session.selectedItems.count) 份材料", "\(session.selectedItems.count) files selected")
+                        : Copy.t("副本工作区", "Working copies"))
+                }
                 Spacer()
-                Text(Copy.t("⌘V 粘贴当前", "⌘V pastes current"))
+                Text(Copy.t("\(session.prefs.pasteHotKey.label) 粘贴", "\(session.prefs.pasteHotKey.label) Paste"))
+                    .lineLimit(1)
             }
             .font(.system(size: 10.5))
             .foregroundStyle(Palette.faint)
@@ -225,7 +244,7 @@ struct WorkbenchSidebar: View {
             onCopy: { session.copyItem(item) },
             onHide: { session.hideItem(item.id) },
             onDelete: { session.deleteItem(item.id) },
-            onBeginDrag: { session.beginShelfDrag(ids: PasteboardService.exportGroup(starting: item, selection: session.selectedItems).map(\.id)) }
+            session: session
         )
     }
 
@@ -245,10 +264,9 @@ struct WorkbenchFileRow: View {
     var onCopy: () -> Void
     var onHide: () -> Void
     var onDelete: () -> Void
-    var onBeginDrag: () -> Void
+    let session: AppSession
     @State private var hovering = false
     @State private var lastClick = Date.distantPast
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 8) {
@@ -293,6 +311,7 @@ struct WorkbenchFileRow: View {
                     hide: onHide,
                     delete: onDelete,
                     enabled: item.status != .running,
+                    copyEnabled: !isResult || item.output != nil,
                     copyID: isResult ? "result-copy" : "item-copy",
                     hideID: isResult ? "hide-result" : "hide-item",
                     deleteID: isResult ? "delete-result" : "delete-item"
@@ -302,8 +321,7 @@ struct WorkbenchFileRow: View {
             }
         }
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : Palette.motion, value: showsActions)
-        .modifier(RowDrag(item: item, group: group, onBegin: onBeginDrag))
+        .modifier(RowDrag(item: item, group: group, session: session))
         .help(item.title)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(item.title)
@@ -340,11 +358,10 @@ private struct WorkbenchClipRow: View {
     @ObservedObject var session: AppSession
     let record: ClipRecord
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var selected: Bool { session.paneFocus == .clipboard && session.clipSelection.contains(record.id) }
     private var showsActions: Bool { hovering || selected }
-    private var canUse: Bool { session.clipboardPayload(for: record) != nil }
+    private var canUse: Bool { session.clipIsAvailable(record) }
     private var fill: Color { selected ? Palette.panelPress : hovering ? Palette.panelHover : Color.clear }
 
     var body: some View {
@@ -386,7 +403,6 @@ private struct WorkbenchClipRow: View {
         .background(fill)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : Palette.motion, value: showsActions)
         .onDrag { session.beginClipDrag(starting: record.id) }
         .help(record.title)
         .accessibilityElement(children: .contain)

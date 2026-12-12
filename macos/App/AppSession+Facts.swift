@@ -6,18 +6,22 @@ extension AppSession {
     var selectedItems: [Item] { shelf.selectedItems() }
     var hasAgent: Bool { presence.executable != nil }
     var canSendToTUI: Bool {
-        guard paneFocus != .clipboard, hasAgent, isCapturing == false else { return false }
+        guard paneFocus != .clipboard, hasAgent, !isCapturing, !preparingTUI, pendingTUI == nil else { return false }
         if paneFocus == .result {
-            return selectedResult?.output != nil
+            return !selectedResults.isEmpty && selectedResults.allSatisfy { $0.output != nil }
         }
-        if selectedItems.contains(where: { $0.status == .running || $0.status == .confirm }) {
+        if selectedItems.contains(where: { $0.status == .running || $0.status == .confirm || $0.isAwaitingPage }) {
             return false
         }
         return true
     }
     var composerPlaceholder: String {
+        if preparingTUI { return Copy.t("正在准备副本…", "Preparing copies…") }
         if hasAgent == false { return Copy.t("未发现终端 Agent", "No terminal agent found") }
         if isCapturing { return Copy.t("正在抓当前页", "Capturing the current page") }
+        if selectedItems.contains(where: \.isAwaitingPage) {
+            return Copy.t("正在抓取网页正文", "Loading page content")
+        }
         if selectedItems.contains(where: { $0.status == .running }) {
             return Copy.t("等任务结束，或点取消", "Wait for the job to finish, or cancel")
         }
@@ -26,6 +30,16 @@ extension AppSession {
         }
         return Copy.t("写给 \(tuiTitle)，回车发送", "Write to \(tuiTitle), press Return to send")
     }
+    var recipeUnavailableText: String {
+        if probingRuntime { return Copy.t("正在检查可用动作…", "Checking supported actions…") }
+        guard hasAgent else { return Copy.t("未发现终端 Agent。", "No terminal agent found.") }
+        if helpUnavailable {
+            return Copy.t("未读到 \(tuiTitle) 的命令帮助。请在终端菜单中点「重新检测」。",
+                          "Could not read \(tuiTitle) command help. Choose Check again in the terminal menu.")
+        }
+        return HotKeyCopy.missingJobLine(tuiTitle: tuiTitle)
+    }
+
     var hasRecipe: Bool {
         let key = presence.runtimeKey
         return key.isEmpty == false && key == recipePresence.runtimeKey
@@ -72,12 +86,18 @@ extension AppSession {
     var gearNeedsAttention: Bool {
         SetupCardPolicy.gearNeedsAttention(hasAgent: hasAgent, setup: setup)
     }
+    var showsRunConfirmation: Bool {
+        shortcutDraft == nil && !isCapturing && !confirmedItems.isEmpty
+    }
     var recipeActorLine: String {
         if activeRecipeID == .pdfText {
             return Copy.t("本机提取，不发送。", "On-device extraction, not sent.")
         }
         if isLocalRecipe(activeRecipeID) {
             return Copy.t("本机识别，不发送。", "On-device recognition, not sent.")
+        }
+        if hasRecipe {
+            return Copy.t("\(tuiTitle) 处理副本，可能将内容发送给模型服务。", "\(tuiTitle) processes copies and may send content to its model provider.")
         }
         return HotKeyCopy.recipeActorLine(hasRecipe: hasRecipe, hasAgent: hasAgent, tuiTitle: tuiTitle)
     }
@@ -89,7 +109,10 @@ extension AppSession {
             return Copy.t("本机识别，不发送", "On-device, not sent")
         }
         guard hasRecipe else { return Copy.t("无执行入口", "No exec entry") }
-        return agent.isolationCopy(for: recipePresence)
+        if recipePresence.isolation == .workspace {
+            return Copy.t("已请求 Workspace Sandbox", "Workspace sandbox requested")
+        }
+        return Copy.jobMessage(agent.isolationCopy(for: recipePresence))
     }
     var recipeWriteFact: String {
         if isLocalRecipe(confirmRecipeID) {
@@ -105,9 +128,8 @@ extension AppSession {
         }
         guard hasRecipe else { return Copy.t("无执行入口", "No exec entry") }
         if recipePresence.isolation != .workspace { return Copy.t("未确认", "Unconfirmed") }
-        let wants = confirmRecipeID.map { RecipeCatalog.spec($0).needsNetwork } ?? false
-        if confirmRecipeID == .shortcut { return Copy.t("关", "Off") }
-        return wants ? Copy.t("开", "On") : Copy.t("关", "Off")
+        let wants = confirmRecipeID.map { $0 != .shortcut && RecipeCatalog.spec($0).needsNetwork } ?? false
+        return wants ? Copy.t("请求开启", "Requested on") : Copy.t("请求关闭", "Requested off")
     }
     var confirmRecipeID: RecipeID? {
         RecipeID.fromStored(confirmStoredRecipe)
@@ -135,12 +157,15 @@ extension AppSession {
     }
 
     func canRunRecipe(_ recipe: RecipeID) -> Bool {
-        guard paneFocus == .input, runningItems.isEmpty, recipeFitsSelection(recipe) else { return false }
+        guard paneFocus == .input, !jobInFlight, runningItems.isEmpty,
+              !selectedItems.contains(where: \.isAwaitingPage), recipeFitsSelection(recipe) else { return false }
         if RecipeCatalog.spec(recipe).requiresAgent { return hasRecipe }
         return true
     }
 
     var canConfirmRun: Bool {
+        guard showsRunConfirmation, !jobInFlight, runningItems.isEmpty,
+              !selectedItems.contains(where: \.isAwaitingPage) else { return false }
         if shortcut(stored: confirmStoredRecipe) != nil {
             return canConfirmShortcut
         }
@@ -159,8 +184,9 @@ extension AppSession {
     }
 
     func recipeHelp(_ recipe: RecipeID) -> String {
+        if selectedItems.contains(where: \.isAwaitingPage) { return Copy.t("正在抓取网页正文", "Loading page content") }
         if RecipeCatalog.spec(recipe).requiresAgent && hasRecipe == false {
-            return hasAgent ? HotKeyCopy.missingJobLine(tuiTitle: tuiTitle) : "未发现终端 Agent"
+            return recipeUnavailableText
         }
         if recipeFitsSelection(recipe) { return Copy.recipeFull(recipe) }
         if recipeBatch.isEmpty {
@@ -179,6 +205,7 @@ extension AppSession {
     }
 
     var recipeChooserHint: String {
+        if !hasRecipe && (helpUnavailable || probingRuntime) { return recipeUnavailableText }
         if hasAgent == false {
             if canRunRecipe(.imageText) {
                 return "这张图可以提取文字。其他动作需要终端 Agent。"
@@ -216,7 +243,7 @@ extension AppSession {
     var failedRetryLine: String? {
         guard selectedFailureReason != nil else { return nil }
         if hasRecipe || canRunRecipe(.imageText) || canRunRecipe(.pdfText) {
-            return "再点一个动作可以重试。"
+            return Copy.t("再点一个动作可以重试。", "Choose an action to try again.")
         }
         return nil
     }

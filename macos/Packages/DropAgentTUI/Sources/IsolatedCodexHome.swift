@@ -5,17 +5,18 @@ import Foundation
 public enum IsolatedCodexHome {
     public static func prepare(at home: URL, trusting cwd: URL) throws {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let real = cwd.resolvingSymlinksInPath().path
-        let escaped = real
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let config = """
-        # DropAgent TUI home. Recipe isolation lives in Agent exec flags;
-        # this file exists so the interactive session does not load ~/.codex MCP or hooks.
-
-        [projects."\(escaped)"]
-        trust_level = "trusted"
-        """
+        // Foundation can present /private/tmp as /tmp. The CLI resolves its
+        // working directory with realpath. Both spellings refer to this one session.
+        let directory = cwd.resolvingSymlinksInPath().path
+        guard let canonicalPath = realpath(directory, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(canonicalPath) }
+        let paths = Set([directory, String(cString: canonicalPath)])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        let config = try paths.sorted().map { path in
+            let quoted = String(decoding: try encoder.encode(path), as: UTF8.self)
+            return "[projects.\(quoted)]\ntrust_level = \"trusted\"\n"
+        }.joined(separator: "\n")
         try config.write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
     }
 

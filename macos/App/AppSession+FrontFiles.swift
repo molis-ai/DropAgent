@@ -12,6 +12,7 @@ extension AppSession {
 
     func admitFrontSelection() async {
         guard isCapturing == false, isAdmittingFiles == false, authorizingID == nil else { return }
+        let canFollow = importFocus()
         isAdmittingFiles = true
         errorText = nil
         offerPrivacySettings = false
@@ -52,11 +53,10 @@ extension AppSession {
         }
         switch await FrontAdmit.collect(frontBundleID: bundle, frontPID: pid) {
         case .success(let read):
-            let result = ingest.admit(urls: read.urls)
-            follow(result)
+            let service = ingest
+            let result = await Task.detached(priority: .userInitiated) { service.admit(urls: read.urls, selecting: false) }.value
+            finishAdmission(result, selecting: canFollow())
             if result.admitted.isEmpty == false {
-                shelf.setSelection(Set(result.admitted.map(\.id)))
-                errorText = nil
                 offerPrivacySettings = false
                 offerCaptureRetry = false
                 retryFrontFiles = false
@@ -64,7 +64,6 @@ extension AppSession {
             } else if errorText == nil {
                 presentFilesFailure(.empty)
             }
-            aiTab = .work
         case .failure(let fail):
             presentFilesFailure(fail)
         }

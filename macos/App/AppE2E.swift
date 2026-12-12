@@ -13,11 +13,10 @@ import UniformTypeIdentifiers
 enum AppE2E {
     @MainActor
     static func run() {
-        if ProcessInfo.processInfo.environment["DROPAGENT_ROOT"] == nil {
-            setenv("DROPAGENT_ROOT", "/tmp/dropagent-e2e-live", 1)
-        }
+        DropAgentPaths.prepareDiagnostics("e2e")
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
+        app.setActivationPolicy(DropAgentPaths.offscreen ? .prohibited : .regular)
+        StabilityE2E.monitorOffscreen()
         let delegate = Delegate()
         app.delegate = delegate
         app.run()
@@ -26,15 +25,33 @@ enum AppE2E {
     @MainActor
     final class Delegate: NSObject, NSApplicationDelegate {
         var session: AppSession!
+        private var ownedDragBoard: NSPasteboard?
+        private var ownedClipboard: NSPasteboard?
+
+        func applicationWillTerminate(_ notification: Notification) {
+            ownedDragBoard?.releaseGlobally()
+            ownedClipboard?.releaseGlobally()
+        }
+
         private var window: NSWindow?
         private var hosting: PaperHostView<PanelRootView>?
         private let uiOut = DropAgentPaths.root.appendingPathComponent("ui", isDirectory: true)
-        private var deferredCaptureFailure: String?
+        private var testPage: URL? {
+            guard let raw = ProcessInfo.processInfo.environment["DROPAGENT_TEST_PAGE"],
+                  let url = URL(string: raw), url.scheme == "http",
+                  url.host == "127.0.0.1", url.user == nil, url.password == nil else { return nil }
+            return url
+        }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
-            Self.forceRemove(DropAgentPaths.root)
-            try? DropAgentPaths.ensure()
             try? FileManager.default.createDirectory(at: uiOut, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("--stability-only") || CommandLine.arguments.contains("--interruption-fixture") {
+                Task { @MainActor in
+                    await StabilityE2E.run()
+                    NSApp.terminate(nil)
+                }
+                return
+            }
             if CommandLine.arguments.contains("--panel-only") {
                 Task { @MainActor in
                     await PanelE2E.run()
@@ -44,39 +61,58 @@ enum AppE2E {
             }
             if CommandLine.arguments.contains("--wheel-only") {
                 WheelE2E.run()
+                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
                 NSApp.terminate(nil)
                 return
             }
-            session = AppSession(jobRunner: RecipeStubAgent())
+            let live = CommandLine.arguments.contains("--live-runtime")
+            let dragBoard = NSPasteboard.withUniqueName()
+            ownedDragBoard = dragBoard
+            let clipboard = NSPasteboard.withUniqueName()
+            ownedClipboard = clipboard
+            session = AppSession(jobRunner: live ? nil : RecipeStubAgent(), dragBoard: dragBoard, clipboardBoard: clipboard)
 
-            let window = NSWindow(
-                contentRect: NSRect(x: 40, y: 40, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight),
-                styleMask: LivePanelChrome.styleMask,
-                backing: .buffered,
-                defer: false
-            )
-            window.title = "DropAgent Workbench QA"
-            window.hasShadow = true
-            let host = PaperHostView(rootView: PanelRootView(session: session, onClose: {}, onMinimize: {}))
-            host.dropSession = session
-            host.frame = NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight)
-            window.contentView = host
-            Palette.applyPaperChrome(to: window, host: host)
-            window.makeKeyAndOrderFront(nil)
-            self.window = window
-            self.hosting = host
-            DispatchQueue.main.asyncAfter(deadline: .now() + 240) {
+            if live && DropAgentPaths.offscreen {
+                fputs("diagnostic: headless action, no workbench created\n", stdout)
+            } else {
+                let window = DiagnosticWindow(
+                    contentRect: NSRect(x: 40, y: 40, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight),
+                    styleMask: LivePanelChrome.styleMask,
+                    backing: .buffered,
+                    defer: false
+                )
+                window.title = "DropAgent Workbench QA"
+                window.hasShadow = true
+                let host = PaperHostView(rootView: PanelRootView(session: session, onClose: {}, onMinimize: {}))
+                host.dropSession = session
+                host.frame = NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight)
+                window.contentView = host
+                Palette.applyPaperChrome(to: window, host: host)
+                if !DropAgentPaths.offscreen { window.makeKeyAndOrderFront(nil) }
+                self.window = window
+                self.hosting = host
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + (live ? 1800 : 240)) {
                 fputs("e2e: timeout\n", stderr)
-                NSApp.terminate(nil)
+                exit(1)
             }
             Task { @MainActor [weak self] in
                 await self?.go()
+                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
                 if !CommandLine.arguments.contains("--workbench-review") { NSApp.terminate(nil) }
             }
         }
 
         @MainActor
         private func go() async {
+            if !CommandLine.arguments.contains(where: { ["--live-runtime", "--workbench-only", "--ui-only"].contains($0) }),
+               testPage == nil {
+                fail("full E2E requires DROPAGENT_TEST_PAGE pointing at a local test article")
+            }
+            if CommandLine.arguments.contains("--live-runtime") {
+                await RuntimeE2E.run(session)
+                return
+            }
             if CommandLine.arguments.contains("--workbench-only"), let window, let hosting {
                 await WorkbenchE2E.run(session: session, window: window, host: hosting)
                 return
@@ -84,6 +120,7 @@ enum AppE2E {
             session.setTUIPreference(.grok)
             await settle()
             await verifyOnboarding()
+            session.setLanguage(.zh)
             if ProcessInfo.processInfo.arguments.contains("--ui-only") {
                 verifyTtyTheme()
                 await verifyErrorRecoveryUI()
@@ -153,16 +190,13 @@ enum AppE2E {
             await verifyCopyFilesToShelf()
             verifyPolishPaths()
             await verifyCaptureLoop()
-            if let deferredCaptureFailure {
-                fputs("e2e: capture deferred \(deferredCaptureFailure)\n", stdout)
-                fflush(stdout)
-            }
             guard session.presence.engine == .grok else {
                 fail("no Grok")
             }
             let pdf = sourcePDF()
             let before = hash(pdf)
             let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
             board.clearContents()
             guard board.writeObjects([pdf as NSURL]) else {
                 fail("pasteboard write")
@@ -234,9 +268,7 @@ enum AppE2E {
                 }
                 fputs("e2e: ok hash=\(before) landed=\(landed.path) tui=\(cwd.path) engine=Grok\n", stdout)
                 fflush(stdout)
-                if let deferredCaptureFailure {
-                    fail(deferredCaptureFailure)
-                }
+                session.resetTUISession()
                 guard FileManager.default.fileExists(atPath: DropAgentPaths.openedFile.path) == false else {
                     fail("e2e wrote first-open marker")
                 }
@@ -515,12 +547,12 @@ enum AppE2E {
             guard session.recipeWriteFact == "仅任务目录" else {
                 fail("workspace write fact \(session.recipeWriteFact)")
             }
-            guard session.recipeNetworkFact == "关" else {
+            guard session.recipeNetworkFact == "请求关闭" else {
                 fail("summarize network \(session.recipeNetworkFact)")
             }
             session.cancelConfirm()
             session.chooseRecipe(.translate)
-            guard session.recipeNetworkFact == "开" else {
+            guard session.recipeNetworkFact == "请求开启" else {
                 fail("translate network \(session.recipeNetworkFact)")
             }
             session.cancelConfirm()
@@ -1123,7 +1155,7 @@ enum AppE2E {
             try? DropAgentPaths.ensure()
             let png = DropAgentPaths.inbox.appendingPathComponent("ocr-source.png")
             let marker = "DROPAGENT-OCR-OK"
-            try? pngWithText(marker).write(to: png)
+            try? RuntimeE2E.pngWithText(marker).write(to: png)
             let before = hash(png)
             session.admit(urls: [png])
             await settle()
@@ -1324,7 +1356,6 @@ enum AppE2E {
             window?.displayIfNeeded()
             guard let host = hosting else {
                 fail("no host")
-                return
             }
             guard viewContains(host, needle: "content-stage") else {
                 fail("folder content stage missing")
@@ -1406,6 +1437,7 @@ enum AppE2E {
 
         private func verifyClipboardLoop() async {
             let textBoard = NSPasteboard.withUniqueName()
+            defer { textBoard.releaseGlobally() }
             textBoard.clearContents()
             guard textBoard.setString("e2e-clip-body", forType: .string) else {
                 fail("clip text pasteboard")
@@ -1422,6 +1454,7 @@ enum AppE2E {
             await settle()
             snapshot("e2e-clip")
             let clipCopy = NSPasteboard.withUniqueName()
+            defer { clipCopy.releaseGlobally() }
             session.copyItem(clip, to: clipCopy)
             await settle()
             guard clipCopy.string(forType: .string)?.contains("e2e-clip-body") == true else {
@@ -1446,6 +1479,7 @@ enum AppE2E {
             session.remove(id: clip.id)
 
             let rtfBoard = NSPasteboard.withUniqueName()
+            defer { rtfBoard.releaseGlobally() }
             rtfBoard.clearContents()
             let rich = NSAttributedString(string: "e2e-rtf-clip")
             guard let rtf = try? rich.data(
@@ -1466,6 +1500,7 @@ enum AppE2E {
             session.remove(id: rtfItem.id)
 
             let imageBoard = NSPasteboard.withUniqueName()
+            defer { imageBoard.releaseGlobally() }
             imageBoard.clearContents()
             let png = tinyPNG()
             guard let nsImage = NSImage(data: png) else {
@@ -1481,6 +1516,7 @@ enum AppE2E {
             await settle()
             snapshot("e2e-clip-image")
             let imageCopy = NSPasteboard.withUniqueName()
+            defer { imageCopy.releaseGlobally() }
             session.copyItem(image, to: imageCopy)
             let copiedImages = imageCopy.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage] ?? []
             guard copiedImages.isEmpty == false else {
@@ -1501,14 +1537,15 @@ enum AppE2E {
             session.remove(id: image.id)
 
             let urlBoard = NSPasteboard.withUniqueName()
+            defer { urlBoard.releaseGlobally() }
             urlBoard.clearContents()
-            guard urlBoard.setString("https://example.com/e2e-url", forType: .string) else {
+            guard let testPage, urlBoard.setString(testPage.absoluteString, forType: .string) else {
                 fail("url pasteboard")
             }
             session.pasteFromClipboard(PasteboardClipboard(urlBoard))
             await settle()
             guard var page = session.items.first(where: {
-                $0.kind == .web && $0.sourceURL.absoluteString.hasPrefix("https://example.com/e2e-url")
+                $0.kind == .web && $0.sourceURL == testPage
             }) else {
                 fail("url admit missing")
             }
@@ -1521,6 +1558,7 @@ enum AppE2E {
             await settle()
             snapshot("e2e-url")
             let urlCopy = NSPasteboard.withUniqueName()
+            defer { urlCopy.releaseGlobally() }
             session.copyItem(page, to: urlCopy)
             let urlFiles = urlCopy.readObjects(forClasses: [NSURL.self], options: [
                 .urlReadingFileURLsOnly: true
@@ -1537,6 +1575,7 @@ enum AppE2E {
 
         private func verifyClipHistory() async {
             let one = NSPasteboard.withUniqueName()
+            defer { one.releaseGlobally() }
             one.clearContents()
             guard one.setString("history-one", forType: .string) else {
                 fail("history one pasteboard")
@@ -1550,6 +1589,7 @@ enum AppE2E {
             }
 
             let two = NSPasteboard.withUniqueName()
+            defer { two.releaseGlobally() }
             two.clearContents()
             guard two.setString("history-two", forType: .string) else {
                 fail("history two pasteboard")
@@ -1594,6 +1634,7 @@ enum AppE2E {
                 fail("clip command multi \(session.clipSelection.count)")
             }
             let switchBoard = NSPasteboard.withUniqueName()
+            defer { switchBoard.releaseGlobally() }
             session.makeClipCurrent(older.id, on: switchBoard)
             guard switchBoard.string(forType: .string) == "history-one" else {
                 fail("make current did not copy \(switchBoard.string(forType: .string) ?? "nil")")
@@ -1621,6 +1662,7 @@ enum AppE2E {
             }
 
             let hidden = NSPasteboard.withUniqueName()
+            defer { hidden.releaseGlobally() }
             hidden.clearContents()
             hidden.setString("password", forType: .string)
             hidden.setString("1", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
@@ -1659,6 +1701,7 @@ enum AppE2E {
             }
             let original = (try? Data(contentsOf: source)) ?? Data()
             let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
             board.clearContents()
             guard board.writeObjects([source as NSURL]) else {
                 fail("copy-stage pasteboard")
@@ -1689,6 +1732,7 @@ enum AppE2E {
             }
 
             let ownedBoard = NSPasteboard.withUniqueName()
+            defer { ownedBoard.releaseGlobally() }
             ownedBoard.clearContents()
             if let copyURL {
                 guard ownedBoard.writeObjects([copyURL as NSURL]) else {
@@ -1710,6 +1754,7 @@ enum AppE2E {
             session.refreshClips()
             let beforeMake = session.items.count
             let currentBoard = NSPasteboard.withUniqueName()
+            defer { currentBoard.releaseGlobally() }
             session.makeClipCurrent(recorded.id, on: currentBoard)
             await settle()
             guard session.items.count == beforeMake else {
@@ -1760,30 +1805,6 @@ enum AppE2E {
             return data as Data
         }
 
-        private func pngWithText(_ text: String) -> Data {
-            let image = NSImage(size: NSSize(width: 920, height: 240), flipped: false) { rect in
-                NSColor.white.setFill()
-                rect.fill()
-                let drawn = NSAttributedString(
-                    string: text,
-                    attributes: [
-                        .font: NSFont.monospacedSystemFont(ofSize: 42, weight: .bold),
-                        .foregroundColor: NSColor.black,
-                    ]
-                )
-                let size = drawn.size()
-                drawn.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2))
-                return true
-            }
-            guard let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:])
-            else {
-                fail("text png")
-            }
-            return png
-        }
-
         private func verifyCaptureLoop() async {
             let beforeWeb = session.items.filter { $0.kind == .web }.count
             await session.captureCurrentPage(token: .none)
@@ -1804,17 +1825,21 @@ enum AppE2E {
             snapshot("e2e-capture-fail")
             session.dismissError()
 
-            guard await bringSafariExample() else {
-                deferredCaptureFailure = "safari not front \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil")"
-                return
+            guard let testPage, let rawPID = ProcessInfo.processInfo.environment["DROPAGENT_CAPTURE_PID"],
+                  let pid = pid_t(rawPID), let testBrowser = NSRunningApplication(processIdentifier: pid),
+                  ["com.google.chrome.for.testing", "org.chromium.chromium"].contains(testBrowser.bundleIdentifier?.lowercased() ?? ""),
+                  let target = PageAdmitToken.pinned(to: pid) else {
+                fail("full E2E needs DROPAGENT_TEST_PAGE and an isolated test browser via DROPAGENT_CAPTURE_PID")
             }
-            await session.captureCurrentPage()
+            testBrowser.activate(options: [])
+            await settle()
+            await session.captureCurrentPage(token: target)
             showPanelWindow()
             await settle()
             guard let item = session.items.first(where: {
-                $0.kind == .web && ($0.sourceURL.host == "example.com" || $0.sourceURL.host == "www.example.com")
+                $0.kind == .web && $0.sourceURL == testPage
             }) else {
-                fail(session.errorText ?? "safari capture missing WEB")
+                fail(session.errorText ?? "test page not captured")
             }
             guard item.status == .idle else {
                 fail("web status \(item.status)")
@@ -1831,6 +1856,11 @@ enum AppE2E {
             guard item.parts.contains(where: { $0.name == "snapshot.png" }) else {
                 fail("web missing snapshot.png")
             }
+            guard let body = item.parts.first(where: { $0.name == "page.md" }),
+                  let text = try? String(contentsOf: body.url, encoding: .utf8), text.contains("7319"),
+                  let shot = item.parts.first(where: { $0.name == "snapshot.png" }),
+                  let image = NSImage(contentsOf: shot.url), image.size.width >= 320, image.size.height >= 200
+            else { fail("article content or screenshot missing") }
             snapshot("e2e-capture-web")
             session.aiTab = .result
             showPanelWindow()
@@ -1859,34 +1889,6 @@ enum AppE2E {
             session.remove(id: item.id)
             session.dismissError()
             session.aiTab = .work
-        }
-
-        private func bringSafariExample() async -> Bool {
-            let opener = Process()
-            opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            opener.arguments = ["-a", "Safari", "https://example.com/"]
-            do {
-                try opener.run()
-                opener.waitUntilExit()
-            } catch {
-                fail("open safari \(error)")
-            }
-            for _ in 0..<30 {
-                activateSafari()
-                try? await Task.sleep(nanoseconds: 200_000_000)
-                if NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() == "com.apple.safari" {
-                    return true
-                }
-            }
-            return false
-        }
-
-        private func activateSafari() {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            proc.arguments = ["-e", "tell application \"Safari\" to activate"]
-            try? proc.run()
-            proc.waitUntilExit()
         }
 
         private func showPanelWindow() {
@@ -1970,7 +1972,7 @@ enum AppE2E {
             }
             session.remove(id: item.id)
 
-            let source = FileManager.default.temporaryDirectory.appendingPathComponent("edit-me.md")
+            let source = DropAgentPaths.root.appendingPathComponent("edit-me.md")
             try? Data("hello original\n".utf8).write(to: source)
             session.admit(urls: [source])
             guard let editable = session.items.first(where: { $0.title == "edit-me.md" }) else {
@@ -1999,7 +2001,6 @@ enum AppE2E {
             window?.displayIfNeeded()
             guard let host = hosting else {
                 fail("no host")
-                return
             }
             guard viewContains(host, needle: "content-stage-editor") == false else {
                 fail("editor shown before click")
@@ -2182,6 +2183,25 @@ enum AppE2E {
             guard settingsShows("Copying local files also adds them as materials") else {
                 fail("settings english copy-files guide \(settingsTree())")
             }
+            let paste = session.prefs.pasteHotKey
+            let alternate = HotKeyChord(keyCode: paste.keyCode, carbonModifiers: HotKeyChord.toggleDefault.carbonModifiers)
+            let watching = session.clipWatchTask != nil
+            session.setClipboardObservation(false)
+            session.setHotKey(.paste, alternate)
+            await settle()
+            guard session.prefs.pasteHotKey == alternate,
+                  settingsShows("Clipboard monitoring is paused"),
+                  !settingsShows("Copying local files also adds them as materials"),
+                  settingsShows("Press \(alternate.label) to paste the current clipboard"),
+                  !settingsShows("Press \(paste.label) to paste the current clipboard")
+            else { fail("paused clipboard guide or changed key \(settingsTree())") }
+            session.setHotKey(.paste, paste)
+            session.setClipboardObservation(true)
+            if !watching { session.clipWatchTask?.cancel(); session.clipWatchTask = nil }
+            await settle()
+            guard settingsShows("Copying local files also adds them as materials"),
+                  settingsShows("Press \(paste.label) to paste the current clipboard"),
+                  !settingsShows("Clipboard monitoring is paused") else { fail("restoring clipboard guide") }
             guard settingsShows("Actions use job copies"),
                   settingsShows("Actions do not overwrite originals"),
                   settingsShows("not restricted to the copy sandbox"),
@@ -2932,7 +2952,7 @@ enum AppE2E {
                 fail("cancel did not return to the sample guide")
             }
             session.chooseRecipe(.pdfText)
-            guard session.canConfirmRun, session.recipeNetworkFact == "关", !session.hasAgent else {
+            guard session.canConfirmRun, session.recipeNetworkFact == Copy.t("关", "Off"), !session.hasAgent else {
                 fail("sample extraction must work without agent or network")
             }
             await session.confirmRun()
@@ -3021,6 +3041,7 @@ enum AppE2E {
                 fail("wheel slice count")
             }
             let dummyBoard = NSPasteboard.withUniqueName()
+            defer { dummyBoard.releaseGlobally() }
             dummyBoard.clearContents()
             dummyBoard.declareTypes(
                 [NSPasteboard.PasteboardType("org.chromium.drag-dummy-type")],
@@ -3048,8 +3069,8 @@ enum AppE2E {
             guard WheelRelease.panelTakesDrop(overPanel: false) == false else {
                 fail("wheel should take drops off the panel")
             }
-            let consumed = EdgePlacement.consumeDragPasteboard(clearCargo: true)
-            if EdgePlacement.dragPasteboardHasPayload(consumedChangeCount: consumed) {
+            let consumed = dummyBoard.changeCount
+            if EdgePlacement.dragPasteboardHasPayload(dummyBoard, consumedChangeCount: consumed) {
                 fail("consumed drag still live")
             }
             session.systemDragActive = true
@@ -3132,7 +3153,7 @@ enum AppE2E {
                 fail("dropping a shelf item back onto the shelf copied it")
             }
             session.shelfDragIDs = []
-            PasteboardService.clearShelfDrag()
+            PasteboardService.clearShelfDrag(on: session.dragBoard)
             session.admit(urls: [note])
             guard session.items.filter({ $0.title == "shelf-drag.md" }).count == 2 else {
                 fail("dropping the original again should still add")
@@ -3147,7 +3168,7 @@ enum AppE2E {
             if let idx = args.firstIndex(of: "--pdf"), args.indices.contains(idx + 1) {
                 return URL(fileURLWithPath: args[idx + 1])
             }
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            let dir = DropAgentPaths.root.appendingPathComponent(
                 "da-e2e-src-\(UUID().uuidString)",
                 isDirectory: true
             )
@@ -3161,16 +3182,14 @@ enum AppE2E {
             let desktop: URL
             if let idx = CommandLine.arguments.firstIndex(of: "--out"), CommandLine.arguments.indices.contains(idx + 1) {
                 desktop = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
+                    .appendingPathComponent("DropAgent-Test-\(UUID().uuidString)", isDirectory: true)
             } else {
-                desktop = DropAgentPaths.root.appendingPathComponent("Desktop", isDirectory: true)
+                desktop = DropAgentPaths.root.appendingPathComponent("Desktop/\(UUID().uuidString)", isDirectory: true)
             }
             try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
             let provider = PasteboardService.itemProvider(for: item)
             let source = try await loadFileURL(provider)
             let landed = desktop.appendingPathComponent(source.lastPathComponent)
-            if FileManager.default.fileExists(atPath: landed.path) {
-                try FileManager.default.removeItem(at: landed)
-            }
             try FileManager.default.copyItem(at: source, to: landed)
             return landed
         }
@@ -3256,23 +3275,10 @@ enum AppE2E {
             exit(1)
         }
 
-        private static func forceRemove(_ url: URL) {
-            let fm = FileManager.default
-            func unlock(_ url: URL) {
-                var isDir: ObjCBool = false
-                guard fm.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
-                try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-                if isDir.boolValue, let children = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) {
-                    for child in children { unlock(child) }
-                }
-            }
-            unlock(url)
-            try? fm.removeItem(at: url)
-        }
     }
 }
 
-private final class RecipeStubAgent: AgentRunning, @unchecked Sendable {
+final class RecipeStubAgent: AgentRunning, @unchecked Sendable {
     static let summaryBody = "e2e-recipe-summary"
     static let jsonBody = "{\"e2e\":true}"
     var settings = AgentSettings()
@@ -3282,7 +3288,7 @@ private final class RecipeStubAgent: AgentRunning, @unchecked Sendable {
     }
 
     func isolationCopy(for presence: AgentPresence) -> String {
-        IsolationShown.workspace.spokenFact ?? "Workspace Sandbox：Agent 只能写任务工作区"
+        IsolationShown.workspace.spokenFact ?? "已请求 Workspace Sandbox，实际限制由执行器提供"
     }
 
     func run(_ request: AgentRunRequest, onEvent: (@Sendable (AgentEvent) -> Void)?) async throws -> AgentRunResult {
@@ -3290,6 +3296,12 @@ private final class RecipeStubAgent: AgentRunning, @unchecked Sendable {
             at: request.outputFile.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        if CommandLine.arguments.contains("--interruption-fixture") {
+            try Data("Draft in progress 7319".utf8).write(to: request.workdir.appendingPathComponent("unfinished.md"))
+            try Data("running".utf8).write(to: DropAgentPaths.root.appendingPathComponent("fixture-running"), options: .atomic)
+            try await Task.sleep(for: .seconds(120))
+            throw AgentError.timedOut
+        }
         let body = request.outputFile.pathExtension.lowercased() == "json" ? Self.jsonBody : Self.summaryBody
         try body.write(to: request.outputFile, atomically: true, encoding: .utf8)
         onEvent?(AgentEvent(message: "写入 output/"))

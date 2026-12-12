@@ -62,19 +62,22 @@ public struct AgentRunRequest: Equatable, Sendable {
     public var outputFile: URL
     public var isolation: IsolationGrade
     public var network: Bool
+    public var runtime: AgentPresence?
 
     public init(
         workdir: URL,
         promptFile: URL,
         outputFile: URL,
         isolation: IsolationGrade,
-        network: Bool = false
+        network: Bool = false,
+        runtime: AgentPresence? = nil
     ) {
         self.workdir = workdir
         self.promptFile = promptFile
         self.outputFile = outputFile
         self.isolation = isolation
         self.network = network
+        self.runtime = runtime
     }
 }
 
@@ -111,6 +114,10 @@ public struct SessionHandle: Equatable, Sendable {
 }
 
 public enum AgentError: Error, Equatable, Sendable {
+    case busy
+    case timedOut
+    case outputTooLarge
+    case runtimeChanged
     case notFound
     case failed(Int32)
     case cancelled

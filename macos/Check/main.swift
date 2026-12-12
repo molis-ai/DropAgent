@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import ApplicationServices
 import CryptoKit
 import os
@@ -13,11 +14,17 @@ import Foundation
 import CoreText
 import UniformTypeIdentifiers
 
-@main
 enum DropAgentCheck {
     static func main() async {
+        await MainActor.run { _ = NSApplication.shared.setActivationPolicy(.prohibited) }
+        // Fixture TUIs must never import the developer's sign-in state.
+        let fixtureHome = fixtureRoot.appendingPathComponent("FixtureHome", isDirectory: true)
+        setenv("DROPAGENT_ROOT", fixtureRoot.path, 1)
+        setenv("CODEX_HOME", fixtureHome.path, 1)
+        setenv("GROK_HOME", fixtureHome.path, 1)
         do {
             try shelf()
+            try await dailyUse()
             try htmlMarkdown()
             try readableHTML()
             try browserFront()
@@ -52,9 +59,19 @@ enum DropAgentCheck {
             try await pasteboardFolderLands()
             try await pasteboardClipLands()
             try await liveGrok()
-            try await liveCapture()
+            if checkFrontBrowser {
+                try await liveCapture()
+            } else {
+                fputs("live front browser: not requested (use --live-browser with a test browser)\n", stdout)
+            }
         } catch {
             fail("uncaught \(error)")
+        }
+        if FileManager.default.fileExists(atPath: fixtureRoot.path) {
+            do {
+                try cleanupFixtures()
+            }
+            catch { fail("test workspace cleanup: \(error)") }
         }
         if failures.value == 0 {
             fputs("DropAgentCheck: all passed\n", stdout)
@@ -70,6 +87,7 @@ private final class FailureCounter: @unchecked Sendable {
 }
 
 private let failures = FailureCounter()
+private let checkFrontBrowser = CommandLine.arguments.contains("--live-browser")
 
 // Discovery fixtures must not accidentally find the developer's installed CLI binaries.
 private final class FixtureFileManager: FileManager, @unchecked Sendable {
@@ -146,21 +164,38 @@ private func emptyPDF() -> Data {
     return data as Data
 }
 
-private func fail(_ message: String, file: String = #fileID, line: Int = #line) {
+func fail(_ message: String, file: String = #fileID, line: Int = #line) {
     failures.value += 1
     fputs("FAIL \(file):\(line) \(message)\n", stderr)
 }
 
-private func expect(_ condition: Bool, _ message: String, file: String = #fileID, line: Int = #line) {
+func expect(_ condition: Bool, _ message: String, file: String = #fileID, line: Int = #line) {
     if !condition { fail(message, file: file, line: line) }
 }
 
-private func expectEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "", file: String = #fileID, line: Int = #line) {
+func expectEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "", file: String = #fileID, line: Int = #line) {
     if a != b { fail("\(message) \(String(describing: a)) != \(String(describing: b))", file: file, line: line) }
 }
 
-private func tempDir() throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("da-\(UUID().uuidString)", isDirectory: true)
+private let fixtureRoot = (ProcessInfo.processInfo.environment["DROPAGENT_ROOT"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.temporaryDirectory).appendingPathComponent("dropagent-check-\(UUID().uuidString)", isDirectory: true)
+
+private func cleanupFixtures() throws {
+    let fm = FileManager.default
+    if let entries = fm.enumerator(at: fixtureRoot, includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey]) {
+        for case let dir as URL in entries {
+            let values = try dir.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            if values.isSymbolicLink == true { entries.skipDescendants(); continue }
+            if values.isDirectory == true {
+                try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+            }
+        }
+    }
+    try fm.removeItem(at: fixtureRoot)
+}
+
+func tempDir() throws -> URL {
+    let url = fixtureRoot.appendingPathComponent("da-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }
@@ -697,6 +732,7 @@ private func frontFiles() async throws {
     expectEqual(emptyOther, .failure(.empty))
 
     let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
     board.clearContents()
     board.setString("keep-me", forType: .string)
     let copiedPaths = await FrontFiles.copyFileURLs(pid: 0, pasteboard: board, postCopy: { _ in
@@ -804,6 +840,7 @@ private func automationAccess() async throws {
         )
     }
 
+    guard checkFrontBrowser else { return }
     let scriptStart = Date()
     do {
         _ = try AppleScriptBrowser(allowAppleScript: true).frontPage(of: nil)
@@ -1291,6 +1328,40 @@ private func ingestDropURLCapture() async throws {
     expect(filled?.parts.contains { $0.name == "snapshot.png" } == true, "snapshot written")
     let md = filled?.parts.first { $0.name == "page.md" }.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) } ?? ""
     expect(md.contains("Hi from drop"), "markdown body")
+    guard let page = filled,
+          let body = page.parts.first(where: { $0.name == "page.md" })?.url,
+          let photo = page.parts.first(where: { $0.name == "snapshot.png" })?.url else {
+        fail("missing retry fixtures")
+        return
+    }
+    let edited = Data("Edited in the workbench 437".utf8)
+    try edited.write(to: body)
+    try FileManager.default.removeItem(at: photo)
+    try okShelf.patch(id: page.id) { draft in
+        draft.title = "Edited title"
+        draft.event = IngestService.pageCapturePendingEvent
+        draft.parts.removeAll { $0.name == "snapshot.png" }
+    }
+    await ok.captureDroppedPages(ids: [page.id])
+    let repaired = okShelf.item(id: page.id)
+    expectEqual(repaired?.title, "Edited title", "screenshot retry changed page title")
+    expectEqual(repaired?.parts.map(\.name), ["url.txt", "page.md", "snapshot.png"])
+    expectEqual(try Data(contentsOf: body), edited, "screenshot retry overwrote edited Markdown")
+    expectEqual(try Data(contentsOf: photo), Data([0x89, 0x50, 0x4E, 0x47]))
+    let firstShot = Data("initial browser snapshot".utf8)
+    try firstShot.write(to: photo)
+    try FileManager.default.removeItem(at: body)
+    try okShelf.patch(id: page.id) { draft in
+        draft.event = IngestService.pageCapturePendingEvent
+        draft.parts.removeAll { $0.name == "page.md" }
+    }
+    await ok.captureDroppedPages(ids: [page.id])
+    expectEqual(try Data(contentsOf: photo), firstShot, "body retry overwrote the original snapshot")
+    expectEqual(try String(contentsOf: body, encoding: .utf8), md)
+    expectEqual(okShelf.items().count, 1, "retry created duplicate materials")
+    try edited.write(to: body)
+    await ok.captureDroppedPages(ids: [page.id])
+    expectEqual(try Data(contentsOf: body), edited, "stale capture replay rewrote the page")
 }
 
 private func ingestPasteboard() throws {
@@ -1302,6 +1373,7 @@ private func ingestPasteboard() throws {
         capture: CaptureService(browser: FailBrowser(), fetcher: FailFetch(), snapshot: FailSnap())
     )
     let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
     board.clearContents()
     expectEqual(ClipboardPayload.from(pasteboard: board), .empty)
     expect(ingest.admitPasteboard(board).admitted.isEmpty, "empty pasteboard drop")
@@ -1315,15 +1387,16 @@ private func ingestPasteboard() throws {
         fail("file pasteboard")
         return
     }
-    expectEqual(urls.map(\.path), [original.path])
+    expectEqual(urls.map { $0.resolvingSymlinksInPath().path }, [original.resolvingSymlinksInPath().path])
     let namesBoard = NSPasteboard.withUniqueName()
+    defer { namesBoard.releaseGlobally() }
     namesBoard.clearContents()
     namesBoard.setPropertyList([original.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
     guard case .files(let named) = ClipboardPayload.from(pasteboard: namesBoard) else {
         fail("filenames pasteboard")
         return
     }
-    expectEqual(named.map(\.path), [original.path])
+    expectEqual(named.map { $0.resolvingSymlinksInPath().path }, [original.resolvingSymlinksInPath().path])
     let admitted = ingest.admit(urls: urls)
     expectEqual(admitted.admitted.first?.kind, .pdf)
     expectEqual(try Data(contentsOf: original), bytes)
@@ -1341,6 +1414,24 @@ private func ingestPasteboard() throws {
     expectEqual(fromBoard.first?.sourceURL.absoluteString, "https://example.com/a")
     expectEqual(fromBoard.first?.parts.first?.name, "url.txt")
 
+    board.clearContents()
+    let multiline = "  https://example.invalid/review\nPrivate notes stay in the material  \n"
+    board.setString(multiline, forType: .string)
+    expectEqual(ClipboardPayload.from(pasteboard: board), .text(multiline), "a link and body must not become a network request")
+    let staged = ingest.admitPayload(ClipboardPayload.from(pasteboard: board))
+    expect(staged.pageCaptureIDs.isEmpty, "queued a request for a clipboard note")
+    let note = staged.admitted
+    expectEqual(note.first?.kind, .clip)
+    expectEqual(try note.first?.parts.first.map { try Data(contentsOf: $0.url) }, Data(multiline.utf8), "plain text whitespace changed")
+    board.clearContents()
+    let long = "  " + String(repeating: "很", count: ClipDraft.maxTextBytes / 3 + 1) + " tail-739\n"
+    board.setString(long, forType: .string)
+    let direct = try ingest.admitClipboard(PasteboardClipboard(board))
+    expect(ClipDraft(kind: .text, title: "oversize", text: long) == nil, "truncated text archived as if complete")
+    expect(ClipDraft(kind: .text, title: "boundary", text: String(repeating: "x", count: ClipDraft.maxTextBytes)) != nil,
+           "exact clipboard limit must still fit")
+    expect((direct.first?.title.utf8.count ?? .max) < 1024, "entire long note persisted as title")
+    expect(try direct.first?.parts.first.map { try Data(contentsOf: $0.url) } == Data(long.utf8), "direct long paste changed the body")
     board.clearContents()
     board.setString("渠道折扣收到 9%", forType: .string)
     expectEqual(ClipboardPayload.from(pasteboard: board), .text("渠道折扣收到 9%"))
@@ -1461,6 +1552,11 @@ private func ingestDropProvider() async throws {
         inboxRoot: root.appendingPathComponent("Inbox"),
         capture: CaptureService(browser: FailBrowser(), fetcher: FailFetch(), snapshot: FailSnap())
     )
+    let note = "  https://example.invalid/report\nDo not upload these comments.  \n"
+    let textDrop = await ingest.admitProviders([NSItemProvider(object: note as NSString)])
+    expect(textDrop.pageCaptureIDs.isEmpty, "queued a request for dropped text")
+    expectEqual(textDrop.admitted.first?.kind, .clip)
+    expectEqual(try textDrop.admitted.first?.parts.first.map { try Data(contentsOf: $0.url) }, Data(note.utf8))
     let original = root.appendingPathComponent("drop.pdf")
     let bytes = Data("%PDF-1.4 dropped".utf8)
     try bytes.write(to: original)
@@ -1480,6 +1576,19 @@ private func ingestDropProvider() async throws {
     expectEqual(digest(original), before, "drop left original")
     expect(item.parts[0].url.path != original.path, "drop copied to inbox")
     expectEqual(try Data(contentsOf: item.parts[0].url), bytes)
+
+    let promised = NSItemProvider()
+    promised.registerFileRepresentation(forTypeIdentifier: UTType.pdf.identifier, fileOptions: [], visibility: .all) { completion in
+        completion(original, false, nil)
+        return nil
+    }
+    let multi = await ingest.admitProviders([promised, NSItemProvider(object: "meeting notes" as NSString)], selecting: false)
+    expectEqual(multi.admitted.count, 2, "file promise and text both arrived")
+    expectEqual(shelf.selection, [item.id], "a slow provider changed a newer selection")
+    if let file = multi.admitted.first(where: { $0.kind == .pdf }), let url = file.parts.first?.url {
+        expectEqual(try Data(contentsOf: url), bytes, "receiver lost promised file after callback")
+        expect(file.sourceURL == url && file.sourceChecksum == nil, "promised file depends on temporary provider path")
+    } else { fail("missing promised PDF") }
 
     let heicProvider = NSItemProvider()
     let heicBytes = Data("not-a-real-heic".utf8)
@@ -1595,7 +1704,7 @@ private func agent() throws {
         prompt: "hello"
     )
     expect(claudeArgs.contains("--print"), "claude print")
-    expect(claudeArgs.contains("hello"), "claude prompt")
+    expect(claudeArgs.last == "hello" && !claudeArgs.contains("--add-dir"), "variadic directory option swallowed the Claude prompt")
     expect(!claudeArgs.contains("--dangerously-skip-permissions"), "claude no skip")
     let geminiArgs = HeadlessCLI.arguments(engine: .gemini, help: "--prompt <prompt>", request: request, prompt: "hello")
     expect(geminiArgs.contains("--prompt"), "gemini prompt flag")
@@ -1907,7 +2016,7 @@ final class FakeAgent: AgentRunning, @unchecked Sendable {
     var failEvent: String?
     init(presence: AgentPresence) { self.presence = presence }
     func discover(settings: AgentSettings) -> AgentPresence { presence }
-    func isolationCopy(for presence: AgentPresence) -> String { "Workspace Sandbox：Agent 只能写任务工作区" }
+    func isolationCopy(for presence: AgentPresence) -> String { "已请求 Workspace Sandbox，实际限制由执行器提供" }
     func run(_ request: AgentRunRequest, onEvent: (@Sendable (AgentEvent) -> Void)?) async throws -> AgentRunResult {
         lastRequest = request
         lastPrompt = String(decoding: try Data(contentsOf: request.promptFile), as: UTF8.self)
@@ -1920,11 +2029,11 @@ final class FakeAgent: AgentRunning, @unchecked Sendable {
         if let failEvent {
             onEvent?(AgentEvent(message: failEvent))
         }
-        if let failCode {
-            throw AgentError.failed(failCode)
-        }
         if let name = extraWorkFileName, let body = extraWorkBody {
             try body.write(to: request.workdir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        if let failCode {
+            throw AgentError.failed(failCode)
         }
         if skipOutputFile {
             let message = lastMessageOverride ?? "工具调用完成"
@@ -1982,6 +2091,89 @@ private func printCLIOutput() async throws {
         expectEqual(code, 7)
     }
     expect(!FileManager.default.fileExists(atPath: output.path), "failed stdout is not a finished artifact")
+    expect(!HeadlessCLI.containsFlag("--prompt-file <path>", "--prompt"), "flags must be whole tokens")
+    expect(!HeadlessCLI.containsFlag("--print", "-p"), "long option is not a short flag")
+    expectEqual(HeadlessCLI.arguments(engine: .claude, help: "-p <text>", request: request, prompt: "run"),
+                ["-p", "run"], "short print mode must pass the actual flag")
+    let probe = try script("big-help", "head -c 262144 /dev/zero | tr '\\000' x\nprintf '\\n--prompt-file <FILE>'\n")
+    expect(HeadlessCLI.readHelp(at: probe).contains("--prompt-file"), "large help drains before exit")
+    // A delayed help reply must not turn a working CLI into a terminal-only entry.
+    let cold = try script("cold-start", "sleep 3.3\nprintf '%s\\n' '--print'\n")
+    expect(HeadlessCLI.readHelp(at: cold).contains("--print"), "cold capability probe")
+    let failedHelp = try script("failed-help", "printf 'error: unsupported --print' >&2\nexit 3\n")
+    expect(HeadlessCLI.readHelp(at: failedHelp).isEmpty, "failure text counted as CLI capabilities")
+    let warnings = try script("warning", "printf 'Usage: fixture start\\n'\nprintf 'ignoring --print' >&2\n")
+    let help = HeadlessCLI.readHelp(at: warnings)
+    expect(help.contains("fixture start") && !help.contains("--print"), "stderr warning advertised a disabled flag")
+    let tools = try script("sometimes", """
+        if [ -f "$0.ready" ]; then
+            sleep 9
+            printf '%s\\n' '--print'
+        fi
+        """)
+    let fixture = CustomRuntime(id: "temporary", title: "Fixture", executable: tools.path, kind: .tui)
+    let selection = AgentSettings(customRuntimes: [fixture], selectedCustomID: fixture.id)
+    let detector = AgentService(runner: StubExecutor(), fileManager: FixtureFileManager(), pathEnvironment: root.path, home: root)
+    let firstProbe = detector.probe(settings: selection)
+    expect(firstProbe.tui.executable == tools && firstProbe.recipe == .none && firstProbe.helpUnavailable,
+           "inconclusive probe is not terminal-only confirmation")
+    try Data().write(to: tools.appendingPathExtension("ready"))
+    let retryProbe = detector.probe(settings: selection, refreshHelp: true)
+    expect(retryProbe.tui.executable == tools && retryProbe.recipe.executable == tools && !retryProbe.helpUnavailable,
+           "manual retry did not refresh the same binary")
+    let noisy = try script("noisy", ##"""
+    head -c 262144 /dev/zero | tr '\000' e >&2
+    printf '%s\n' '{"type":"turn.completed"}'
+    """##)
+    let codex = CodexCLI(timeout: 2)
+    let noAnswer = try await codex.exec(executable: noisy, request: request, onEvent: nil)
+    expect(noAnswer.lastMessage.isEmpty && !FileManager.default.fileExists(atPath: output.path), "Codex progress is never output")
+    let noisyFailure = try script("codex-failure", "printf 'partial' > answer.md\nexit 9\n")
+    do {
+        _ = try await codex.exec(executable: noisyFailure, request: request, onEvent: nil)
+        fail("nonzero with output was accepted")
+    } catch AgentError.failed(9) {}
+    try FileManager.default.removeItem(at: output)
+    let stuck = try script("wait-for-input", "exec /bin/sleep 15\n")
+    do {
+        _ = try await PrintCLI(timeout: 0.25).run(executable: stuck, arguments: ["run"], request: request, onEvent: nil)
+        fail("timeout not reported")
+    } catch AgentError.timedOut {}
+    let task = Task { try await cli.run(executable: stuck, arguments: ["run"], request: request, onEvent: nil) }
+    try await Task.sleep(for: .milliseconds(120))
+    cli.cancel()
+    do {
+        _ = try await task.value
+        fail("cancellation must not report success")
+    } catch AgentError.cancelled {}
+    // The launcher may shut down immediately, leaving its worker holding the pipes.
+    // The fixture is self-limiting even if cancellation regresses.
+    let nested = try script("nested-wait", """
+        /bin/sh -c 'trap "" TERM; echo "$$" > worker.pid; exec /bin/sleep 6' &
+        wait
+        """)
+    let worker = root.appendingPathComponent("worker.pid")
+    let parent = Task { try await cli.run(executable: nested, arguments: ["run"], request: request, onEvent: nil) }
+    var workerPID: Int32?
+    for _ in 0..<150 {
+        if let raw = try? String(contentsOf: worker, encoding: .utf8),
+           let pid = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 1 {
+            workerPID = pid
+            break
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    cli.cancel()
+    do {
+        _ = try await parent.value
+        fail("cancelled launcher returned success")
+    } catch AgentError.cancelled {}
+    if let workerPID {
+        for _ in 0..<25 where kill(workerPID, 0) == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        expect(kill(workerPID, 0) != 0 && errno == ESRCH, "cancelled launcher left a worker alive")
+    } else { fail("nested cancellation did not start") }
+    let retry = try await cli.run(executable: json, arguments: ["--output-format", "json"], request: request, onEvent: nil)
+    expectEqual(retry.lastMessage, final.lastMessage, "the cancelled runner is reusable")
 }
 
 private func job() async throws {
@@ -2019,6 +2211,9 @@ private func job() async throws {
         expectEqual(preparation.0.item(id: absent.id)?.status, .idle, "second input restored after preparation failure")
         expectEqual(preparation.0.results().first?.status, .failed)
         expect(preparation.0.results().first?.output == nil, "preparation failure must not invent output")
+        let unfinished = try FileManager.default.contentsOfDirectory(atPath: preparation.1.path)
+        expect(unfinished.isEmpty, "partial preparation left a job directory with duplicate inputs")
+        expectEqual(try Data(contentsOf: preparation.3.parts[0].url), Data("original-bytes".utf8), "inbox copy survives")
     }
     _ = try await preparingJob.start(itemIDs: [preparation.3.id], recipe: .summarize)
     expectEqual(preparation.0.results().first?.status, .done, "retry works after preparation failure")
@@ -2147,7 +2342,7 @@ private func job() async throws {
 
     let extractEnv = try setup()
     let extractAgent = FakeAgent(presence: .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace))
-    extractAgent.outputText = "{\"ok\":true}"
+    extractAgent.outputText = "{\"owner\":\"Lina\",\"due\":\"Thursday\",\"amount\":4620}"
     let extractJob = JobService(shelf: extractEnv.0, agent: extractAgent, jobsRoot: extractEnv.1)
     let extractID = try await extractJob.start(itemIDs: [extractEnv.3.id], recipe: .extract)
     expectEqual(extractEnv.0.item(id: extractEnv.3.id)?.title, "source.pdf")
@@ -2157,17 +2352,17 @@ private func job() async throws {
     expectEqual(extractEnv.0.results().first?.kind, .markdown)
     expectEqual(extractEnv.0.results().first?.takeawayItem().displayTag, "JSON")
     expectEqual(RecipeCatalog.spec(.extract).outputKind, .markdown)
-    expectEqual(try String(contentsOf: extractEnv.0.results().first!.output!, encoding: .utf8), "{\"ok\":true}")
+    expectEqual(try String(contentsOf: extractEnv.0.results().first!.output!, encoding: .utf8), "{\"owner\":\"Lina\",\"due\":\"Thursday\",\"amount\":4620}")
     expectEqual(extractJob.job(id: extractID)?.recipe, .extract)
     expectEqual(extractJob.job(id: extractID)?.outputFile.lastPathComponent, "extracted.json")
     expect(extractJob.job(id: JobID(rawValue: "missing")) == nil, "missing job")
 
     let fenced = try setup()
     let fencedAgent = FakeAgent(presence: .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace))
-    fencedAgent.outputText = "```json\n{\"ok\":true}\n```"
+    fencedAgent.outputText = "```json\n{\"owner\":\"Lina\",\"due\":\"Thursday\",\"amount\":4620}\n```"
     _ = try await JobService(shelf: fenced.0, agent: fencedAgent, jobsRoot: fenced.1)
         .start(itemIDs: [fenced.3.id], recipe: .extract)
-    expectEqual(try String(contentsOf: fenced.0.results().first!.output!, encoding: .utf8), "{\"ok\":true}")
+    expectEqual(try String(contentsOf: fenced.0.results().first!.output!, encoding: .utf8), "{\"owner\":\"Lina\",\"due\":\"Thursday\",\"amount\":4620}")
     expectEqual(RecipeOutput.finalize("```json\n{\"a\":1}\n```", fileName: "extracted.json"), "{\"a\":1}")
     expectEqual(RecipeOutput.finalize("hello", fileName: "summary.md"), "hello")
     expectEqual(RecipeOutput.finalize("{\"a\":1}", fileName: "extracted.json"), "{\"a\":1}")
@@ -2668,6 +2863,36 @@ private func pdfText() async throws {
     let root = try tempDir()
     let original = root.appendingPathComponent("note.pdf")
     let marker = "DROPAGENT-PDF-OK"
+    let mixed = root.appendingPathComponent("mixed.pdf")
+    let scan = root.appendingPathComponent("scan.pdf")
+    let secure = root.appendingPathComponent("locked.pdf")
+    let broken = root.appendingPathComponent("broken.pdf")
+    guard let document = PDFDocument(data: pdfWithText(marker)),
+          let image = NSImage(data: raster(.png)), let page = PDFPage(image: image) else {
+        fail("could not prepare PDF fixtures")
+        return
+    }
+    let scanned = PDFDocument()
+    scanned.insert(page, at: 0)
+    expect(scanned.write(to: scan), "image-only PDF fixture")
+    guard let firstPage = PDFPage(image: image) else { fail("missing page"); return }
+    document.insert(firstPage, at: 0)
+    expect(document.write(to: mixed), "scanned and text PDF fixture")
+    expect(document.write(to: secure, withOptions: [.ownerPasswordOption: "fixture-owner", .userPasswordOption: "fixture-open"]), "locked PDF fixture")
+    try Data("broken PDF".utf8).write(to: broken)
+    let mixedPages = try await PDFText.pages(url: mixed)
+    expectEqual(mixedPages.count, 2, "blank page collapsed page numbers")
+    expect(PDFText.markdown(files: [("mix", mixedPages)]).contains("## 第 2 页\n\n\(marker)"), "source page number preserved")
+    let emptyScan = try await PDFText.pages(url: scan)
+    expect(emptyScan.isEmpty, "unexpected scan OCR")
+    do {
+        _ = try await PDFText.pages(url: secure)
+        fail("accepted encrypted PDF")
+    } catch PDFTextError.locked {}
+    do {
+        _ = try await PDFText.pages(url: broken)
+        fail("accepted broken PDF")
+    } catch PDFTextError.unreadable {}
     try pdfWithText(marker).write(to: original)
     let before = try Data(contentsOf: original)
     let inbox = root.appendingPathComponent("Inbox/pdf", isDirectory: true)
@@ -2869,6 +3094,54 @@ private func hideAndDelete() async throws {
     expect(!FileManager.default.fileExists(atPath: jobDir.path), "job dir gone")
     expectEqual(try Data(contentsOf: jobOriginal), Data("original-bytes".utf8), "job original survives")
     expect(FileManager.default.fileExists(atPath: jobCopy.path), "input inbox copy survives result delete")
+
+    // No valid output was produced. The user's explicit delete still owns the job after a restart.
+    agent.outputText = "bad-json"
+    do {
+        _ = try await job.start(itemIDs: [jobItem.id], recipe: .extract)
+        fail("accepted invalid JSON")
+    } catch JobError.invalidJSON {}
+    let reopened = ShelfStore(fileURL: jobRoot.appendingPathComponent("shelf.json"))
+    _ = reopened.load()
+    guard let failure = reopened.results().first, failure.status == .failed, failure.output == nil else {
+        fail("missing failed record on restart")
+        return
+    }
+    let retained = try FileManager.default.contentsOfDirectory(at: jobs, includingPropertiesForKeys: nil)
+    expectEqual(retained.count, 1, "retain failed job until explicitly deleted")
+    guard let failedDirectory = retained.first else { return }
+    let elsewhere = JobService(shelf: reopened, agent: agent, jobsRoot: jobRoot.appendingPathComponent("Elsewhere"))
+    expect(!elsewhere.deleteOwnedOutput(failure), "refuse to remove a failed job from another workspace")
+    var wrongInput = failure
+    wrongInput.sourceItemIDs = [ItemID()]
+    expect(!job.deleteOwnedOutput(wrongInput), "refuse to delete a job with mismatched materials")
+    expect(elsewhere.retainedDirectory(for: failure) == nil && job.retainedDirectory(for: wrongInput) == nil,
+           "cannot inspect a job with invalid ownership")
+    expectEqual(job.retainedDirectory(for: failure)?.path, failedDirectory.path, "inspect an owned failure")
+    expect(FileManager.default.fileExists(atPath: failedDirectory.path), "wrong ownership preserved failed job")
+    let relaunched = JobService(shelf: reopened, agent: agent, jobsRoot: jobs)
+    expect(relaunched.deleteOwnedOutput(failure), "failed job delete after restart")
+    expect(!FileManager.default.fileExists(atPath: failedDirectory.path), "no abandoned inputs after failed job delete")
+    jobShelf.removeResults(ids: [failure.id])
+
+    agent.outputText = "Project North has two pending documents."
+    _ = try await job.start(itemIDs: [jobItem.id], recipe: .summarize)
+    let movedRecord = jobShelf.results().first!
+    let movedOutput = movedRecord.output!
+    let movedDirectory = movedOutput.deletingLastPathComponent().deletingLastPathComponent()
+    var wrongName = movedRecord
+    wrongName.output = movedOutput.deletingLastPathComponent().appendingPathComponent("wrong-name.md")
+    expect(!job.deleteOwnedOutput(wrongName), "wrong output name cannot claim a job")
+    expect(FileManager.default.fileExists(atPath: movedOutput.path), "real deliverable preserved on mismatch")
+    let recovered = jobRoot.appendingPathComponent("taken.md")
+    try FileManager.default.moveItem(at: movedOutput, to: recovered)
+    expect(job.deleteOwnedOutput(movedRecord), "delete after taking the result")
+    expect(!FileManager.default.fileExists(atPath: movedDirectory.path), "no duplicate inputs after result moved")
+    expect(job.deleteOwnedOutput(movedRecord), "delete remains possible if the job directory was already removed")
+    expectEqual(try String(contentsOf: recovered, encoding: .utf8), agent.outputText, "taken file survives")
+    expectEqual(try Data(contentsOf: jobOriginal), Data("original-bytes".utf8), "job original survives clean-up")
+    expectEqual(try Data(contentsOf: jobCopy), Data("original-bytes".utf8), "inbox survives clean-up")
+    jobShelf.removeResults(ids: [movedRecord.id])
 
     let sentinel = jobs.appendingPathComponent("keep.txt")
     try FileManager.default.createDirectory(at: jobs, withIntermediateDirectories: true)
@@ -3116,6 +3389,8 @@ private func tui() throws {
         agent: FakeAgent(presence: .claude(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
         inboxRoot: root.appendingPathComponent("ClaudeInbox")
     ).send(itemIDs: [item2.id], text: "用 Claude 看")
+    expect(claudePrepared.session.arguments.last == claudePrepared.injection &&
+           !claudePrepared.session.arguments.contains("--add-dir"), "variadic extra directories captured the first terminal message")
     expect(claudePrepared.session.arguments.contains("--strict-mcp-config"), "claude strict mcp")
     expect(claudePrepared.session.arguments.contains("--setting-sources"), "claude skip user settings")
     expect(claudePrepared.session.arguments.contains("--permission-mode"), "claude tui permission mode")
@@ -3273,6 +3548,7 @@ private func pasteboard() throws {
     expect(PasteboardService.promisedUTIs(for: urlItem).contains(UTType.url.identifier), "url uti")
     expect(!PasteboardService.promisedUTIs(for: urlItem).contains(UTType.fileURL.identifier), "url no file uti")
     let urlBoard = NSPasteboard.withUniqueName()
+    defer { urlBoard.releaseGlobally() }
     PasteboardService.copy(urlItem, to: urlBoard)
     let urlFiles = urlBoard.readObjects(forClasses: [NSURL.self], options: [
         .urlReadingFileURLsOnly: true
@@ -3336,6 +3612,7 @@ private func pasteboard() throws {
     expect(!PasteboardService.export(done).isEmpty, "export writers")
 
     let pasteboard = NSPasteboard.withUniqueName()
+    defer { pasteboard.releaseGlobally() }
     PasteboardService.copy(done, to: pasteboard)
     let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [
         .urlReadingFileURLsOnly: true
@@ -3394,6 +3671,7 @@ private func pasteboard() throws {
     expect(PasteboardService.exportGroup(starting: running, selection: [running, one]).isEmpty, "running start does not drag")
     expectEqual(PasteboardService.exportGroup(starting: one, selection: [running, one, two]).map(\.title), ["one.md", "two.md"])
     let shelfBoard = NSPasteboard.withUniqueName()
+    defer { shelfBoard.releaseGlobally() }
     shelfBoard.clearContents()
     expect(PasteboardService.isShelfDrag(shelfBoard) == false, "empty board is not shelf drag")
     PasteboardService.markShelfDrag(on: shelfBoard)
@@ -3406,6 +3684,7 @@ private func pasteboard() throws {
     )
 
     let multiBoard = NSPasteboard.withUniqueName()
+    defer { multiBoard.releaseGlobally() }
     PasteboardService.copy([one, two], to: multiBoard)
     let copied = (multiBoard.readObjects(forClasses: [NSURL.self], options: [
         .urlReadingFileURLsOnly: true
@@ -3430,6 +3709,17 @@ private func pasteboardMultiDrag() async throws {
     let two = Item(kind: .markdown, title: "beta.md", sourceURL: twoFile, parts: [ItemPart(name: "beta.md", url: twoFile)])
     let provider = PasteboardService.itemProvider(for: [one, two])
     let filenamesType = "NSFilenamesPboardType"
+    let receiver = NSPasteboard.withUniqueName()
+    defer { receiver.releaseGlobally() }
+    receiver.clearContents()
+    expect(receiver.writeObjects([oneFile as NSURL]), "write first drag URL")
+    PasteboardService.markShelfDrag(on: receiver)
+    PasteboardService.attachFileListToDragPasteboard([oneFile, twoFile], to: receiver)
+    let actual = receiver.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+    expectEqual(actual?.map(\.path), [oneFile.path, twoFile.path], "file receiver lost the first URL or reordered the pair")
+    expectEqual(receiver.propertyList(forType: .init(filenamesType)) as? [String], [oneFile.path, twoFile.path])
+    PasteboardService.clearShelfDrag(on: receiver)
+    expectEqual(try actual?.map { try String(contentsOf: $0, encoding: .utf8) }, ["alpha", "beta"])
     expect(
         provider.hasItemConformingToTypeIdentifier(filenamesType)
             || provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
@@ -3697,6 +3987,7 @@ private func clipHistory() throws {
     expect(ClipDraft(kind: .image, title: "big", imagePNG: huge) == nil, "huge image should skip")
 
     let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
     board.clearContents()
     board.setString("secret", forType: .string)
     board.setString("1", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
@@ -3797,6 +4088,25 @@ private func captureService() async throws {
     expectEqual(page.url, url)
     expect(page.markdown == nil, "markdown nil")
     expect(page.failures.contains(.network), "network failure")
+
+    let login = await CaptureService(
+        browser: FailBrowser(),
+        fetcher: StubFetcher(result: .success(Data(#"<title>Sign in</title><form><input type="password">Log in to continue</form>"#.utf8))),
+        snapshot: FailSnap(),
+        pageSnapshot: StubPageSnapshot(data: Data([1, 2, 3]))
+    ).captureURL(url)
+    expect(login.failures.contains(.accessRequired) && login.markdown == nil, "login prompt offered as page content")
+    expectEqual(login.snapshotPNG, Data([1, 2, 3]), "login wall lost partial screenshot")
+    let timeout = await CaptureService(
+        browser: FailBrowser(), fetcher: StubFetcher(result: .failure(URLError(.timedOut))),
+        snapshot: FailSnap(), pageSnapshot: NullPageSnapshot()
+    ).captureURL(url)
+    expect(timeout.failures.contains(.timeout) && timeout.failures.contains(.snapshotMissing), "timeout or missing snapshot unreported")
+    let restricted = await CaptureService(
+        browser: FailBrowser(), fetcher: StubFetcher(result: .failure(CaptureError.accessRequired)),
+        snapshot: FailSnap()
+    ).captureURL(url)
+    expect(restricted.failures.contains(.accessRequired) && restricted.markdown == nil, "access-required page offered as success")
 
     let linked = try await CaptureService(
         browser: StubBrowser(result: .success((url, "Example"))),
@@ -3923,14 +4233,15 @@ private final class RecordingSnap: WindowSnapshotting, @unchecked Sendable {
 }
 
 private func liveWebAdmit() async throws {
-    let url = URL(string: "https://example.com/")!
+    let (url, server) = try await TestArticle.start()
+    defer { server.cancel() }
     let root = try tempDir()
     let shelf = ShelfStore(fileURL: root.appendingPathComponent("shelf.json"))
     let ingest = IngestService(
         shelf: shelf,
         inboxRoot: root.appendingPathComponent("Inbox"),
         capture: CaptureService(
-            browser: StubBrowser(result: .success((url, "Example Domain"))),
+            browser: StubBrowser(result: .success((url, "山雀周报"))),
             fetcher: URLSessionFetcher(),
             snapshot: StubSnapshot(data: nil),
             pageSnapshot: URLPageSnapshot()
@@ -3939,20 +4250,26 @@ private func liveWebAdmit() async throws {
     let item = try await ingest.admitCurrentPage()
     expectEqual(item.kind, .web)
     expectEqual(item.status, .idle)
-    expectEqual(item.title, "Example Domain")
+    expectEqual(item.title, "山雀周报")
     expectEqual(item.sourceURL, url)
     expect(item.parts.contains { $0.name == "url.txt" }, "url.txt")
     expect(item.parts.contains { $0.name == "page.md" }, "page.md")
     expect(item.parts.contains { $0.name == "snapshot.png" }, "snapshot.png")
     expectEqual(shelf.items().count, 1)
     let urlText = item.parts.first { $0.name == "url.txt" }.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) }
-    expectEqual(urlText, "https://example.com/\n")
+    expectEqual(urlText, url.absoluteString + "\n")
     let png = item.parts.first { $0.name == "snapshot.png" }.flatMap { try? Data(contentsOf: $0.url) }
     expect((png?.count ?? 0) > 32, "live web png")
+    if let png, let image = NSBitmapImageRep(data: png) {
+        let colors = Set(stride(from: 0, to: image.pixelsHigh, by: 9).flatMap { y in
+            stride(from: 0, to: image.pixelsWide, by: 9).compactMap { x in image.colorAt(x: x, y: y) }
+        })
+        expect(image.pixelsWide >= 600 && image.pixelsHigh >= 400 && colors.count > 3, "live web snapshot empty")
+    } else { fail("web snapshot is not an image") }
     let md = item.parts.first { $0.name == "page.md" }.flatMap { try? String(contentsOf: $0.url, encoding: .utf8) }
-    expect((md?.isEmpty ?? true) == false, "live web markdown")
+    expect(md?.contains("7319") == true && md?.contains("周四") == true, "live web markdown")
     expect(md?.hasSuffix("\n") == true, "page.md newline")
-    expect(!(md?.split(whereSeparator: \.isNewline).contains(where: { $0 == "-" }) ?? true), "live example.md no empty list")
+    expect(!(md?.split(whereSeparator: \.isNewline).contains(where: { $0 == "-" }) ?? true), "live article.md no empty list")
     fputs("live web admit: WEB \(item.title) png=\(png?.count ?? 0) md=\(md?.count ?? 0)\n", stdout)
 }
 
@@ -3997,8 +4314,8 @@ private func appDoesNotImportCapture() throws {
 }
 
 private func liveCapture() async throws {
-    if try await captureFrontPageIntoShelf() {
-        return
+    if try await captureFrontPageIntoShelf() == false {
+        fail("requested live browser capture did not produce a WEB item")
     }
 }
 
@@ -4021,7 +4338,7 @@ private func captureFrontPageIntoShelf() async throws -> Bool {
         expect(item.sourceURL.scheme == "http" || item.sourceURL.scheme == "https", "live web url")
         expect(shelf.items().count == 1, "live web on shelf")
         expect(item.parts.contains { $0.name == "url.txt" }, "live url.txt")
-        fputs("live capture: WEB \(item.title) \(item.sourceURL.absoluteString)\n", stdout)
+        fputs("live capture: WEB added\n", stdout)
         return true
     } catch {
         fputs("live capture: \(error)\n", stdout)
@@ -4084,3 +4401,5 @@ private func liveGrok() async throws {
     fputs("live Grok send: cwd=\(prepared.cwd.path)\n", stdout)
     fflush(stdout)
 }
+
+await DropAgentCheck.main()

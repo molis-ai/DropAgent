@@ -57,7 +57,7 @@ extension AppSession {
             return
         }
         prefs.setupCardDismissed = true
-        prefs.save()
+        savePreferences()
         setupCardRequested = false
     }
 
@@ -65,33 +65,46 @@ extension AppSession {
         guard suppressSetupCard == false else { return }
         guard SetupCardPolicy.captureReady(setup) == false else { return }
         setupCardRequested = true
-        beginSetupWatch()
         refreshSetup()
     }
 
     func dismissFirstActionHint() {
         guard prefs.firstActionHintDismissed == false else { return }
         prefs.firstActionHintDismissed = true
-        prefs.save()
+        savePreferences()
+    }
+
+    // SwiftUI keeps the settings and onboarding views mounted while the
+    // floating panel is ordered out. Only visible consumers need polling.
+    func setSetupPanelVisible(_ visible: Bool) {
+        setupPanelVisible = visible
+        updateSetupWatch()
     }
 
     func beginSetupWatch() {
         setupWatchCount += 1
-        guard setupWatchTask == nil else { return }
-        setupWatchTask = Task { @MainActor in
-            while Task.isCancelled == false {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard Task.isCancelled == false else { break }
-                refreshSetup()
-            }
-        }
+        updateSetupWatch()
     }
 
     func endSetupWatch() {
         setupWatchCount = max(0, setupWatchCount - 1)
-        guard setupWatchCount == 0 else { return }
-        setupWatchTask?.cancel()
-        setupWatchTask = nil
+        updateSetupWatch()
+    }
+
+    private func updateSetupWatch() {
+        guard setupPanelVisible, setupWatchCount > 0 else {
+            setupWatchTask?.cancel()
+            setupWatchTask = nil
+            return
+        }
+        guard setupWatchTask == nil else { return }
+        setupWatchTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
+                guard !Task.isCancelled, let self else { return }
+                self.refreshSetup()
+            }
+        }
     }
 
     func openAutomationSettings() {

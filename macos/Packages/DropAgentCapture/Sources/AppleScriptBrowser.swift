@@ -66,7 +66,8 @@ public struct AppleScriptBrowser: FrontBrowserReading {
         runningBundleIDs: [pid_t: String]
     ) -> Bool {
         guard kind.usesAppleScript else { return false }
-        let targetBundle = runningBundleIDs[targetPID] ?? kind.primaryBundleIdentifier
+        guard let targetBundle = runningBundleIDs[targetPID],
+              targetBundle.caseInsensitiveCompare(kind.primaryBundleIdentifier) == .orderedSame else { return false }
         let peers = runningBundleIDs.values.filter { $0.caseInsensitiveCompare(targetBundle) == .orderedSame }
         return peers.count <= 1
     }

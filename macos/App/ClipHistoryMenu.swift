@@ -25,7 +25,8 @@ struct ClipHistoryMenu: View {
                     Text(Copy.t("还没有记下的剪贴板", "Nothing saved yet"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Palette.text)
-                    Text(Copy.t("复制点东西会出现在这里。⌘V 仍直接贴当前。", "Copied items show up here. ⌘V still pastes the current clip."))
+                    Text(Copy.t("复制的内容会出现在这里。按 \(session.prefs.pasteHotKey.label) 粘贴当前内容。",
+                                "Copied items appear here. Press \(session.prefs.pasteHotKey.label) to paste the current clipboard."))
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.faint)
                         .fixedSize(horizontal: false, vertical: true)

@@ -12,6 +12,12 @@ public struct PageAdmitToken: Equatable, Sendable {
         PageAdmitToken(front: CaptureLaunch.frozen ?? BrowserFront.current(), explicitNone: false)
     }
 
+    public static func pinned(to pid: pid_t) -> PageAdmitToken? {
+        let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        guard let browser = BrowserFront.pinned(pid: pid, bundleID: bundleID) else { return nil }
+        return PageAdmitToken(front: browser, explicitNone: false)
+    }
+
     var browser: BrowserFront? {
         explicitNone ? nil : front
     }

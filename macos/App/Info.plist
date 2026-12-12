@@ -43,6 +43,8 @@
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>DropAgent 材料</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>

@@ -7,15 +7,22 @@ struct ContentStage: View {
     @ObservedObject var session: AppSession
     var readOnly = false
 
-    private var editURL: URL? {
-        readOnly ? nil : StageEdit.editableURL(item, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs)
+    private struct EditCheck: Equatable {
+        let version: FileVersion
+        let inbox: URL
+        let jobs: URL
     }
+    @State private var editable: EditCheck?
 
     private var folderRoot: URL {
         item.parts.first?.url ?? item.sourceURL
     }
 
     var body: some View {
+        let active = !readOnly && session.editingCopy?.id == item.id ? session.editingCopy?.url : nil
+        let check = readOnly || active != nil ? nil : StageEdit.textCandidate(item).map {
+            EditCheck(version: FileVersion($0), inbox: DropAgentPaths.inbox, jobs: DropAgentPaths.jobs)
+        }
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text(item.title)
@@ -28,7 +35,27 @@ struct ContentStage: View {
                 Spacer(minLength: 8)
                 Text("\(readOnly ? Copy.t("原文", "Source") : session.paneFocus == .result ? Copy.t("结果", "Result") : Copy.t("材料", "Material")) · \(item.displayTag)")
                     .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
-                if editURL != nil {
+                if item.kind == .web, !readOnly, item.status != .running {
+                    if item.isAwaitingPage {
+                        ProgressView().controlSize(.small)
+                        Text(item.parts.contains { $0.name == "page.md" }
+                             ? Copy.t("补抓截图中", "Capturing image") : Copy.t("抓取正文中", "Loading page"))
+                            .foregroundStyle(Palette.muted)
+                        if session.waitingForPages?.ids.contains(item.id) == true {
+                            Button(Copy.t("取消动作", "Cancel action")) { session.cancelRun() }.buttonStyle(QuietButtonStyle())
+                        }
+                    } else if !item.parts.contains(where: { $0.name == "page.md" }) {
+                        Text(Copy.t("未取得正文", "No page text")).foregroundStyle(Palette.warning)
+                        Button(Copy.t("重新抓取", "Retry capture")) { session.retryPage(item) }
+                            .buttonStyle(QuietButtonStyle()).disabled(item.status == .confirm)
+                    } else if !item.parts.contains(where: { $0.name == "snapshot.png" }) {
+                        Button(Copy.t("补抓截图", "Retry screenshot")) { session.retryPage(item) }
+                            .buttonStyle(QuietButtonStyle()).disabled(item.status == .confirm)
+                            .help(Copy.t("用链接补抓截图，保留当前正文。", "Capture the linked page again without replacing your text."))
+                            .accessibilityIdentifier("retry-screenshot")
+                    }
+                }
+                if active != nil || (check != nil && check == editable) {
                     Button(session.stageEditing ? Copy.t("完成编辑", "Done editing") : Copy.t("编辑副本", "Edit copy")) {
                         if session.stageEditing { session.stopStageEdit() } else { session.beginStageEdit() }
                     }
@@ -42,7 +69,11 @@ struct ContentStage: View {
             .padding(.horizontal, 20)
             .frame(height: 44)
             Divider().overlay(Palette.line)
-            if item.kind == .folder {
+            if item.parts.isEmpty || (item.output == nil && item.parts.contains(where: { !FileManager.default.fileExists(atPath: $0.url.path) })) {
+                Text(Copy.t("副本已缺失，请重新添加材料。", "This copy is missing. Add the material again."))
+                    .font(.system(size: 13)).foregroundStyle(Palette.warning).padding(20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if item.kind == .folder {
                 FolderFileStage(root: folderRoot, selected: readOnly ? nil : session.folderPreviewURL)
             } else if item.kind == .pdf {
                 let url = item.parts.first?.url ?? item.sourceURL
@@ -53,7 +84,7 @@ struct ContentStage: View {
                         .font(.system(size: 12)).foregroundStyle(Palette.warning).padding(20)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if let url = editURL, session.stageEditing {
+            } else if let url = active {
                 editor(url)
             } else {
                 reading
@@ -65,6 +96,15 @@ struct ContentStage: View {
         .accessibilityLabel(Copy.t("内容 \(item.title)", "Content \(item.title)"))
         .background(AccessibleID(identifier: "content-stage").frame(width: 0, height: 0).allowsHitTesting(false))
         .accessibilityIdentifier("content-stage")
+        .task(id: check) {
+            guard let check else { return }
+            let source = item
+            let url = await Task.detached(priority: .userInitiated) {
+                StageEdit.editableURL(source, inboxRoot: check.inbox, jobsRoot: check.jobs)
+            }.value
+            guard !Task.isCancelled else { return }
+            editable = url == check.version.url ? check : nil
+        }
         .onChange(of: item.id) { _, _ in
             if !readOnly { session.stopStageEdit() }
         }

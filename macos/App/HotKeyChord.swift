@@ -14,7 +14,13 @@ struct HotKeyChord: Codable, Equatable, Sendable {
     static let copyDefault = HotKeyChord(keyCode: UInt32(kVK_ANSI_C), carbonModifiers: UInt32(cmdKey))
     static let deleteDefault = HotKeyChord(keyCode: UInt32(kVK_Delete), carbonModifiers: 0)
 
+    static let forwardDelete = HotKeyChord(keyCode: UInt32(kVK_ForwardDelete), carbonModifiers: 0)
+
     var hasModifier: Bool { carbonModifiers != 0 }
+
+    var navigatesShelf: Bool {
+        !hasModifier && (keyCode == UInt32(kVK_UpArrow) || keyCode == UInt32(kVK_DownArrow))
+    }
 
     var cocoaFlags: NSEvent.ModifierFlags {
         var flags: NSEvent.ModifierFlags = []

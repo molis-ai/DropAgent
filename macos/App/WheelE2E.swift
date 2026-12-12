@@ -11,7 +11,10 @@ enum WheelE2E {
         func check(_ condition: Bool, _ message: String) {
             if !condition { failures.append(message) }
         }
-        let session = AppSession()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.setString("keep prior drag", forType: .string)
+        let session = AppSession(dragBoard: board)
         session.prefs.showDropWheel = true
         var panelVisible = false
         guard let screen = NSScreen.main else { fail(["no screen"]) }
@@ -27,12 +30,19 @@ enum WheelE2E {
             onDragAwayFromPanel: {}
         )
         edge.setup()
-        session.onFinishExternalDrag = { edge.hide() }
+        check(board.string(forType: .string) == "keep prior drag", "setup cleared an existing drag")
+        session.onFinishExternalDrag = { [weak edge] in edge?.hide() }
         defer { session.finishExternalDrag() }
         guard let view = NSApp.windows.compactMap({ $0.contentView as? EdgeDropView }).last,
               let window = view.window else { fail(["no production wheel view"]) }
 
-        let board = NSPasteboard(name: .drag)
+        var wheelReady: Bool {
+            if DropAgentPaths.offscreen {
+                check(!window.isVisible && !NSApp.isActive, "background wheel became visible or active")
+                return edge.catcherArmed
+            }
+            return window.isVisible
+        }
         let top = NSPoint(x: center.x, y: center.y + 96)
         let startTime = Date()
         let files = ["wheel-first.txt", "wheel-second.txt"]
@@ -51,13 +61,13 @@ enum WheelE2E {
             let time = startTime.addingTimeInterval(Double(index))
             edge.handleDrag(type: .leftMouseDragged, at: center, now: time)
             edge.handleDrag(type: .leftMouseDragged, at: center, now: time.addingTimeInterval(0.3))
-            check(window.isVisible, "drag \(index + 1) did not reveal")
+            check(wheelReady, "drag \(index + 1) did not reveal")
             if index == 1 {
                 // Finder payload may disappear while the already recognized drag continues.
                 board.clearContents()
             }
             edge.handleDrag(type: .leftMouseDragged, at: top, now: time.addingTimeInterval(0.4))
-            check(window.isVisible, "drag \(index + 1) vanished before release")
+            check(wheelReady, "drag \(index + 1) vanished before release")
             check(session.systemDragActive, "drag \(index + 1) ended while still moving")
             let info = WheelDragInfo(window: window, pasteboard: board, screenPoint: top, sequence: index + 1)
             check(view.draggingEntered(info) == .copy, "shelf petal did not accept drag")
@@ -65,7 +75,10 @@ enum WheelE2E {
             check(view.performDragOperation(info), "drag \(index + 1) reported failure after admission")
             edge.handleDrag(type: .leftMouseUp, at: top)
             view.draggingEnded(info)
-            check(!window.isVisible && !session.systemDragActive, "drag \(index + 1) did not clean up")
+            if index == 0 {
+                check((board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first == source, "drop erased the source pasteboard")
+            }
+            check(!wheelReady && !session.systemDragActive, "drag \(index + 1) did not clean up")
             check(session.items.filter { $0.title == name }.count == 1, "\(name) missing or admitted more than once")
             check(session.selectedItems.first?.title == name, "newly dropped file not selected")
         }
@@ -88,14 +101,14 @@ enum WheelE2E {
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(3))
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(3.3))
         edge.handleDrag(type: .leftMouseDragged, at: top, now: startTime.addingTimeInterval(3.4))
-        check(window.isVisible, "shelf petal vanished 40pt outside the panel")
+        check(wheelReady, "shelf petal vanished 40pt outside the panel")
         // Just outside the window also remains wheel-owned, even inside the old 12pt idle halo.
         let justOutside = NSPoint(x: center.x, y: panelFrame.minY - 10)
         edge.handleDrag(type: .leftMouseDragged, at: justOutside, now: startTime.addingTimeInterval(3.5))
-        check(window.isVisible, "wheel yielded before entering the actual panel")
+        check(wheelReady, "wheel yielded before entering the actual panel")
         let inside = NSPoint(x: center.x, y: panelFrame.minY + 20)
         edge.handleDrag(type: .leftMouseDragged, at: inside, now: startTime.addingTimeInterval(3.6))
-        check(!window.isVisible, "wheel did not yield inside the panel")
+        check(!wheelReady, "wheel did not yield inside the panel")
         check(session.panelDropOffered, "panel drop offer missing over the panel")
         let count = session.items.count
         edge.handleDrag(type: .leftMouseUp, at: inside)
@@ -117,9 +130,9 @@ enum WheelE2E {
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(4.3))
         let wakesBeforeRoute = panelWakeCount
         edge.handleDrag(type: .leftMouseDragged, at: NSPoint(x: center.x - 1, y: center.y + 52), now: startTime.addingTimeInterval(4.4))
-        check(window.isVisible, "overlapping panel hid the wheel on the route to its shelf petal")
+        check(wheelReady, "overlapping panel hid the wheel on the route to its shelf petal")
         edge.handleDrag(type: .leftMouseDragged, at: top, now: startTime.addingTimeInterval(4.5))
-        check(window.isVisible, "overlapping panel hid the shelf petal")
+        check(wheelReady, "overlapping panel hid the shelf petal")
         check(panelWakeCount == wakesBeforeRoute, "panel woke over the active wheel route")
         let overlapInfo = WheelDragInfo(window: window, pasteboard: board, screenPoint: top, sequence: 3)
         check(view.draggingEntered(overlapInfo) == .copy, "overlapping shelf petal refused Finder drag")
@@ -138,7 +151,7 @@ enum WheelE2E {
         board.writeObjects([sources[0] as NSURL])
         edge.handleDrag(type: .leftMouseDragged, at: top, now: startTime.addingTimeInterval(4.7))
         edge.handleDrag(type: .leftMouseDragged, at: top, now: startTime.addingTimeInterval(5))
-        check(!window.isVisible, "wheel appeared over a drag that started in the panel")
+        check(!wheelReady, "wheel appeared over a drag that started in the panel")
         let beforeDirectPanel = session.items.count
         edge.handleDrag(type: .leftMouseUp, at: top)
         check(session.items.count == beforeDirectPanel + 1, "direct panel drop did not admit")
@@ -222,7 +235,7 @@ enum WheelE2E {
                 let outside = NSPoint(x: center.x + 160, y: center.y)
                 edge.handleDrag(type: .leftMouseDragged, at: outside, now: time.addingTimeInterval(0.4))
                 edge.handleDrag(type: .leftMouseDragged, at: top, now: time.addingTimeInterval(0.5))
-                check(!window.isVisible, "dismissed wheel reappeared in the same drag")
+                check(!wheelReady, "dismissed wheel reappeared in the same drag")
             }
             edge.handleDrag(type: .leftMouseUp, at: releaseInCenter ? center : top)
             check(session.items.count == countAfterOverlap, "cancelled or center release admitted a file")
@@ -230,8 +243,9 @@ enum WheelE2E {
         board.clearContents()
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(8))
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(8.3))
-        check(!window.isVisible && !session.systemDragActive, "empty drag reused old cargo")
+        check(!wheelReady && !session.systemDragActive, "empty drag reused old cargo")
         if !failures.isEmpty { fail(failures) }
+        if DropAgentPaths.offscreen { fputs("wheel: offscreen routing and delivery only, private drag board\n", stdout) }
         fputs("e2e: wheel ok — consecutive drops, temporary empty board, AppKit acceptance, persisted copies, overlapping panel route/release, direct panel drop, left panel drop, cancellation\n", stdout)
     }
 

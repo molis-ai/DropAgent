@@ -24,6 +24,8 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var kind: ItemKind
     public var output: URL?
+    /// Retain the owning workspace for failed attempts that have no deliverable.
+    public var jobDirectory: URL?
     public var isolationShown: IsolationShown
     public var createdAt: Date
     public var status: ResultStatus
@@ -36,6 +38,7 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
         title: String,
         kind: ItemKind,
         output: URL? = nil,
+        jobDirectory: URL? = nil,
         isolationShown: IsolationShown = .none,
         createdAt: Date = Date(),
         status: ResultStatus = .done,
@@ -47,6 +50,7 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
         self.title = title
         self.kind = kind
         self.output = output
+        self.jobDirectory = jobDirectory
         self.isolationShown = isolationShown
         self.createdAt = createdAt
         self.status = status
@@ -72,13 +76,13 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
     }
 
     public func takeawayItem() -> Item {
-        let url = output ?? URL(fileURLWithPath: "/tmp/\(title)")
+        let url = output ?? URL(string: "dropagent:unavailable")!
         return Item(
             id: ItemID(rawValue: id.rawValue),
             kind: kind,
             title: title,
             sourceURL: url,
-            parts: [ItemPart(name: title, url: url)],
+            parts: output.map { [ItemPart(name: title, url: $0)] } ?? [],
             status: status == .done ? .done : .failed,
             recipe: recipe,
             output: output,

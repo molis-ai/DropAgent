@@ -18,6 +18,13 @@ extension AppDelegate {
     }
 
     func showPanel() {
+        if DropAgentPaths.offscreen {
+            fputs("e2e: fail unexpected request to present the workbench\n", stderr)
+            exit(1)
+        }
+        guard !presentingPanel else { return }
+        presentingPanel = true
+        defer { presentingPanel = false }
         cancelRecess()
         panelRecessed = false
         StatusChrome.restore()
@@ -27,10 +34,22 @@ extension AppDelegate {
         NSApp.activate(ignoringOtherApps: true)
         positionPanel()
         guard let panel else { return }
+        session.setSetupPanelVisible(true)
         panel.level = PanelIdle.activeLevel
         PanelIdle.attachToActiveSpace(panel)
         panelGeneration += 1
         let skipMotion = shouldSkipPanelMotion || panel.isVisible
+        if !panel.isVisible && !session.settingsOpen && !session.otherOpen {
+            // AppKit initially picks the first text field. Leave shortcuts on the shelf
+            // unless the user explicitly clicks search or enters an editor.
+            panel.initialFirstResponder = nil
+            DispatchQueue.main.async { [weak self, weak panel] in
+                guard let self, let panel, panel.isKeyWindow, self.session.shelfQuery.isEmpty,
+                      !self.session.stageEditing, !self.session.otherOpen, !self.session.settingsOpen,
+                      panel.firstResponder is NSTextView else { return }
+                panel.makeFirstResponder(nil)
+            }
+        }
         if skipMotion {
             PanelIdle.applyActive(to: panel)
             panel.makeKeyAndOrderFront(nil)
@@ -59,6 +78,8 @@ extension AppDelegate {
     }
 
     func hidePanel() {
+        session.setSetupPanelVisible(false)
+        session.cancelRecording()
         session.stopStageEdit()
         session.closeClipHistory()
         cancelRecess()
@@ -94,10 +115,15 @@ extension AppDelegate {
     }
 
     func wakePanel(makeKey: Bool) {
+        if DropAgentPaths.offscreen {
+            fputs("e2e: fail unexpected request to present the workbench\n", stderr)
+            exit(1)
+        }
         cancelRecess()
         guard let panel, panel.isVisible else { return }
-        if panel.isOnActiveSpace == false {
-            showPanel()
+        if !panel.isOnActiveSpace {
+            // A passive event (drag or Space transition) must not activate the app.
+            if makeKey { showPanel() }
             return
         }
         panelRecessed = false
@@ -299,8 +325,8 @@ extension AppDelegate {
         var prefs = session.prefs
         prefs.savedPanelOrigin = (panel.frame.minX, panel.frame.maxY)
         prefs.savedPanelSize = panel.frame.size
-        prefs.save()
         session.prefs = prefs
+        session.savePreferences()
     }
 
     func refreshStatus() {
@@ -311,11 +337,19 @@ extension AppDelegate {
 extension AppDelegate: NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) {
         guard notification.object as? NSWindow === panel else { return }
+        session.cancelRecording()
         scheduleRecess()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        guard notification.object as? NSWindow === panel else { return }
-        wakePanel(makeKey: false)
+        guard let panel, notification.object as? NSWindow === panel else { return }
+        // AppKit can report isOnActiveSpace == false while returning focus from a
+        // picker. Ordering again in this notification can synchronously recurse.
+        cancelRecess()
+        if panelRecessed {
+            panelRecessed = false
+            PanelIdle.applyActive(to: panel)
+        }
+        refreshStatus()
     }
 }

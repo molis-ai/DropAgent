@@ -21,6 +21,8 @@ public enum JobOutputName {
             .replacingOccurrences(of: "-{2,}", with: "-", options: .regularExpression)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".- "))
         if collapsed.isEmpty { return "file" }
-        return String(collapsed.prefix(48))
+        var name = String(collapsed.prefix(48))
+        while !name.isEmpty && name.utf8.count > 120 { name.removeLast() }
+        return name.isEmpty ? "file" : name
     }
 }

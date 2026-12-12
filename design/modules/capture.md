@@ -45,7 +45,7 @@ struct PageCapture {
 1. 有 URL+标题，md 或图失败：仍返回，`failures` 非空。Ingest 仍可 `add` 一条 WEB，缺的 part 不造假文件。  
 2. 热键路径 URL 都没有：整次失败，架子不变。拖入/粘贴已有 URL：先造 stub，失败只改 event。  
 3. 网络错误：链接还在，md 为 nil，failures 含「正文没拉下来」。
-4. `captureURL` 不截前台窗，只拉 HTML + `PageSnapshotting`。
+4. captureURL 只拉 HTML，默认同时用未显示的 WebKit 页面截图。已有截图时可只补正文，已有正文时通过 capturePageImage 只补截图，均不访问前台窗口，不覆盖成功部分。截图使用临时站点数据，等待和渲染支持取消，多个页面顺序截图。
 
 ## 调用谁
 
