@@ -156,7 +156,7 @@ open "macos/dist/DropAgent Local.app"
 
 需要 macOS 14+、Swift 6 和构建用 esbuild 0.28.2。`swift run DropAgentCheck` 在 `macos/` 下独立运行。打包完整应用还需 `@prologue/sdk` 0.1.0-rc.4 的原生宿主配套构建，包含 `@prologue/sdk/native` 和 `resources.claimModelImage`。普通 rc.4 缺这两个接口。SDK 未随本仓库分发，公开获取与再分发尚未完成。
 
-有 Prologue 仓库访问权限时，检出 [配套源码 dcfa054c2](https://github.com/molis-ai/molis-prologue/commit/dcfa054c22072be23a3614992e173ea5c6be16f9)。若本地缺少该提交，可先在 Prologue 仓库执行 `git fetch origin refs/pull/291/head`。在其根目录用 Node 24.14.0 和 pnpm 11.9.0 执行 `pnpm install --frozen-lockfile && pnpm build`，再进入 `packages/sdk` 使用 npm 11.9.0 执行 `npm pack --ignore-scripts`。设置 `PROLOGUE_SDK_TGZ` 为所得包的绝对路径，`ESBUILD` 可指定打包工具路径。脚本核对归档的 SHA-256，缺失或不匹配时停止。终端用户不需要 Node、esbuild 或 CLI。
+有 Prologue 仓库访问权限时，检出 [配套源码 9b7fdf840](https://github.com/molis-ai/molis-prologue/commit/9b7fdf8403d2c1a3179eba74da61cbec7e07de10)。在其根目录用 Node 24.14.0 和 pnpm 11.9.0 执行 `pnpm install --frozen-lockfile && pnpm build`，再进入 `packages/sdk` 使用 npm 11.9.0 执行 `npm pack --ignore-scripts`。设置 `PROLOGUE_SDK_TGZ` 为所得包的绝对路径，`ESBUILD` 可指定打包工具路径。脚本核对归档的 SHA-256，缺失或不匹配时停止。终端用户不需要 Node、esbuild 或 CLI。
 
 在 DropAgent 仓库根目录执行以下命令。
 

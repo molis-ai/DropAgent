@@ -68,7 +68,7 @@ Review 使用独立应用标识和资料目录。诊断使用新建的空目录�
 | T05 图片 | 两次真实看图，另用模拟传输逐字节核对只含选中图片，验证过期、撤销、重复领取和只发 OCR |
 | T06 取消 | 真实 SDK 对模拟响应验证停止、缺帧、截断、非法结构和网络失败不重发。仍需覆盖每个派发边界的交错、乱序和迟到回调 |
 | T07 恢复 | 模拟已保有经验证的回执后写盘失败，冷加载、文件冲突、再恢复和重复恢复均检查。真实强杀 WebKit 及全部时序组合待验 |
-| T08 兼容 | Prologue 构建、类型检查、公开接口、239 项宿主、资源和边界测试、干净消费端安装通过。Native、Node 和 Memory Host 可启动。完整应用构建仍需配套 SDK。远端检查见 [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) |
+| T08 兼容 | Prologue 构建、类型检查、公开接口、535 项宿主、资源、边界及会话回归测试、干净消费端安装通过。Native、Node 和 Memory Host 可启动。完整应用构建仍需配套 SDK。远端检查见 [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) |
 
 ## 本地工程检查
 
@@ -76,13 +76,13 @@ Review 使用独立应用标识和资料目录。诊断使用新建的空目录�
 - 原生试用版编译、临时签名校验、内置脚本逐字节比对通过。首轮试验主执行文件的 SHA-256 为 `eaa7d14b75a50f4ec2af4b6c0e1ab7ba21431449c92173cb5cf77c0d919fc846`。
 - `node Prologue/runtime.test.mjs` 用合成流验证 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages 三种协议。只有第一种协议做了真实付费请求。
 - 工作台、模型、稳定性、轮盘、UI、后台预览、前台面板和独立测试浏览器采集均跑过。完整桌面检查以临时模拟终端结束，不使用日常浏览器。各项按受影响的改动分别复验。远端 DropAgentCheck 只检查内核。
-- 两个仓库的 `git diff --check` 通过。配套上游测试入口见[原生宿主合同与测试](https://github.com/molis-ai/molis-prologue/blob/dcfa054c22072be23a3614992e173ea5c6be16f9/specs/native-model-host/spec.md)。
+- 两个仓库的 `git diff --check` 通过。配套上游测试入口见[原生宿主合同与测试](https://github.com/molis-ai/molis-prologue/blob/9b7fdf8403d2c1a3179eba74da61cbec7e07de10/specs/native-model-host/spec.md)。
 
 ## 合入前复测
 
-- 配套 SDK 来自 [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) 的 `dcfa054c22072be23a3614992e173ea5c6be16f9`。用干净源码离线安装并重新构建，与本机打包所用归档逐字节相同。归档的 SHA-256 为 `6d1e8a2a03898ed1cb21fa217ac71736fe04a402f069e89cc8a69346179fa5fd`，内置脚本为 `1ab276256f7fcb5efe8018678d323bb77cd0ea31463b6227088283e6b4e9b588`。
-- 本次 Debug Review 主执行文件的 SHA-256 为 `97d6e6befd52a37c5917dffa87d70dc4d0530ea7baa7a223ecba5b151cbb7308`。临时签名、脚本逐字节比对、内核检查、三协议合成流及模型、界面、工作台、稳定性、轮盘五组检查通过。
-- 同一包使用独立目录、合成文本和图片，PATH 只含系统工具。DeepSeek Flash 的连接、两轮追问、加密重开、另存、界面确认、六类默认动作、自定义清单及两张图片的位置判断均通过。此轮与首次完整选项验收重叠，不重复计数。
+- 配套 SDK 来自 [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) 的[主线合并提交 9b7fdf840](https://github.com/molis-ai/molis-prologue/commit/9b7fdf8403d2c1a3179eba74da61cbec7e07de10)。合并预演与主线源码完全一致，21 个测试文件共 535 项通过，干净消费端验证通过。从合并提交独立重建的归档与本机打包所用归档逐字节相同。归档的 SHA-256 为 `af3a98e324e7c0cfb935c57724457962a43cd3f19a3d2c9d97efdcbd2e4a8b93`，内置脚本为 `1009570eb2ff0a097f9c4bf9e1799ee4e26d0a25a6cfc41cede2f624b79724da`。
+- 本次 Debug Review 主执行文件的 SHA-256 为 `87e02e33a6e3f0b0d93e91d2614a939cba3d9ea558f38387ae7286759c90b8d6`。临时签名、脚本逐字节比对、内核检查、三协议合成流及模型、界面、工作台、稳定性、轮盘五组检查通过。Release 配置编译通过，付费诊断只在 Debug 构建中启用。
+- 同一包使用独立目录、合成文本和图片，PATH 只含系统工具。DeepSeek Flash 的连接、两轮追问、加密重开、另存、界面确认、20 个内置选项、自定义清单和两张图片的位置判断均通过。含界面确认的总结共 22 个动作结果，逐个核对请求、唯一执行编号、产物、加密回复和用量回执。仅这些动作用量合计输入 3,793、输出 9,467 个 token，不含探测、聊天和两张图片。另存回答单列。两个测试目录的模型列表均已清空。此轮与首次完整选项验收重叠，不重复计数。
 
 ## 复核入口
 
