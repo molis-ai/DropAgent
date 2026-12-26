@@ -70,12 +70,12 @@ struct RecipeChooser: View {
             if !session.hasRecipe && session.guidedSample == nil {
                 HStack(spacing: 8) {
                     Text(session.hasAgent || session.probingRuntime ? session.recipeUnavailableText :
-                        Copy.t("总结、翻译等动作需要本机 Agent。图片与 PDF 可直接提取文字。", "Connect a local agent for summaries and translation. You can extract text from images and PDFs now."))
+                        Copy.t("配置自己的模型或选择终端即可使用 AI。图片与 PDF 可直接提取文字。", "Choose a model or terminal for AI actions. You can extract text from images and PDFs now."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Button(Copy.t("设置 Agent", "Set up agent")) {
+                    Button(Copy.t("配置 AI", "Set up AI")) {
                         session.settingsSection = .machine
                         session.settingsOpen = true
                     }
@@ -145,11 +145,11 @@ struct RecipeChooser: View {
                     .padding(.horizontal, 4)
                 recipeButton(
                     title: Copy.t("对话", "Chat"),
-                    symbol: "terminal",
+                    symbol: session.currentModel == nil ? "terminal" : "bubble.left",
                     tone: .plum,
-                    enabled: session.hasAgent,
+                    enabled: true,
                     selected: session.otherOpen,
-                    help: Copy.t("打开终端会话。不会生成新文件。发给终端请用轮盘。", "Open the terminal session. This does not create a new file. Send files from the wheel."),
+                    help: Copy.t("打开对话，确认要发送的材料。", "Open chat and review the selected materials."),
                     identifier: "recipe-other"
                 ) {
                     session.setActionBarEditing(false)

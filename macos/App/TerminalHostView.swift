@@ -136,12 +136,8 @@ struct TerminalHostView: NSViewRepresentable {
                    let window = view.window, window.isVisible, window.isKeyWindow {
                     window.makeFirstResponder(view)
                 }
-                if prepared.feedOnLaunch {
-                    feedInjection(prepared.injection, to: view, delay: 0.4)
-                } else {
-                    session.pendingTUI = nil
-                    session.pendingNote = ""
-                }
+                session.pendingTUI = nil
+                session.pendingNote = ""
                 return
             }
             launch = nil

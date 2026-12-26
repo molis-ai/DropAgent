@@ -40,7 +40,8 @@ enum StabilityE2E {
     static func assertOffscreen() {
         guard NSApp.activationPolicy() == .prohibited, !NSApp.isActive,
               !NSApp.windows.contains(where: \.isVisible) else {
-            fputs("e2e: fail unexpected visible window or activation\n", stderr)
+            let windows = NSApp.windows.filter(\.isVisible).map { String(describing:type(of:$0)) }
+            fputs("e2e: fail unexpected visible window or activation, policy=\(NSApp.activationPolicy().rawValue) active=\(NSApp.isActive) visible=\(windows)\n", stderr)
             exit(1)
         }
         fputs("diagnostic: inactive, no visible windows\n", stdout)
@@ -171,10 +172,11 @@ enum StabilityE2E {
     /// Only a synthetic executable talks to the real embedded PTY here. It
     /// writes receipts in its private working directory, never screen output.
     private static func verifyTerminal(_ delegate: AppDelegate, item: Item, root: URL) async throws {
-        let executable = root.appendingPathComponent("DropAgentFixture")
+        let executable = root.appendingPathComponent("claude")
         let script = #"""
         #!/bin/bash
-        if [[ "$1" == "--help" ]]; then echo "interactive session"; exit 0; fi
+        if [[ "$1" == "--help" ]]; then echo "Claude Code interactive session"; exit 0; fi
+        set -- "${!#}"
         [[ -t 0 && -f "DropAgent Sample.pdf" ]] || exit 18
         if [[ "$1" == *"FAIL-FIRST"* ]]; then exit 17; fi
         printf '%s' "$1" > first.txt
@@ -192,7 +194,7 @@ enum StabilityE2E {
         let session = delegate.session
         defer { session.resetTUISession() }
         await session.adoptExecutable(executable)
-        guard let selected = session.settings.selectedCustomID,
+        guard session.settings.tuiEngine == .claude,
               session.presence.executable?.standardizedFileURL == executable.standardizedFileURL,
               session.hasAgent && !session.hasRecipe else { throw Failure(reason: "custom runtime selection or capabilities") }
         func settle(_ stage: String, until ready: () -> Bool) async throws {
@@ -201,7 +203,7 @@ enum StabilityE2E {
                 if ready() { return }
                 try await Task.sleep(for: .milliseconds(50))
             }
-            throw Failure(reason: "custom PTY \(stage) timed out")
+            throw Failure(reason: "fixture PTY \(stage) timed out")
         }
         session.selectMaterial(item.id)
         session.promptText = "FAIL-FIRST 测试异常退出"
@@ -224,8 +226,8 @@ enum StabilityE2E {
               !text.contains(item.sourceURL.path), try Data(contentsOf: copy) == Data(contentsOf: item.sourceURL)
         else { throw Failure(reason: "PTY copy delivery") }
         let id = session.tuiEpoch
-        session.setTUIPreference(.auto)
-        guard session.errorText == session.activeTerminalMessage, session.settings.selectedCustomID == selected,
+        session.setTUIPreference(.codex)
+        guard session.errorText == session.activeTerminalMessage, session.settings.tuiEngine == .claude,
               session.tuiEpoch == id, session.tuiProcessRunning else { throw Failure(reason: "runtime change interrupted PTY") }
         session.dismissError()
         session.toggleOther()
@@ -245,12 +247,12 @@ enum StabilityE2E {
         await session.terminalCleanup?.value
         for _ in 0..<35 where kill(pid, 0) == 0 { try await Task.sleep(for: .milliseconds(50)) }
         let reaped = kill(pid, 0) != 0 && errno == ESRCH
-        session.removeCustomRuntime(selected)
+        session.setTUIPreference(.unselected)
         guard restored && reaped && !session.tuiProcessRunning && session.tuiSessionDirectory == nil &&
-              session.settings.selectedCustomID == nil else {
+              session.settings.tuiEngine == .unselected else {
             throw Failure(reason: "PTY restored note and selection=\(restored), process reaped=\(reaped)")
         }
-        fputs("e2e: custom PTY error, retry, two receipts, copy, collapse, reset and child cleanup ok\n", stdout)
+        fputs("e2e: fixture PTY error, retry, two receipts, copy, collapse, reset and child cleanup ok\n", stdout)
     }
 
     private static func restart() async throws {

@@ -4,6 +4,10 @@ struct AIPane: View {
     @ObservedObject var session: AppSession
 
     var body: some View {
+        if session.currentModel != nil { ModelChat(session:session) } else { terminal }
+    }
+
+    private var terminal: some View {
         VStack(spacing: 0) {
             ColumnHead(title: Copy.t("对话", "Chat")) {
                 HStack {

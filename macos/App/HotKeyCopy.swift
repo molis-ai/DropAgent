@@ -30,7 +30,7 @@ enum HotKeyCopy {
                 "发送进 \(tuiTitle) 终端，不是副本沙箱。文件可拖出或复制。",
                 "Send goes into the \(tuiTitle) terminal, not the copy sandbox. Files can be dragged or copied."
             )
-            : Copy.t("没有终端 Agent，只能先放架子。", "No terminal agent, so items can only sit on the shelf.")
+            : Copy.t("可先在本机处理，使用 AI 时再选模型或终端。", "Work locally, then choose a model or terminal when you need AI.")
         return first + "\n" + hotkeyLine(hasAgent: hasAgent, toggleOK: toggleOK, captureOK: captureOK, filesOK: filesOK)
     }
 
@@ -77,17 +77,17 @@ enum HotKeyCopy {
         let capture = HotKeyCenter.shared.captureChord.label
         if hasAgent {
             return Copy.t(
-                "先放下，点 + 或搜索，\(paste) 粘贴，或拖到右侧发给 \(tuiTitle)",
-                "Drop here, tap +, search, paste with \(paste), or drag right to send to \(tuiTitle)"
+                "先放下，点 + 或搜索，\(paste) 粘贴，或拖到右侧准备发给 \(tuiTitle)",
+                "Drop here, tap +, search, paste with \(paste), or drag right to prepare a message for \(tuiTitle)"
             )
         }
         return captureOK
             ? Copy.t(
-                "没有终端也能先放着，\(paste) 粘贴，或 \(capture) 抓当前页",
+                "先把材料放在这里，\(paste) 粘贴，或 \(capture) 抓当前页",
                 "You can still stage files, paste with \(paste), or capture with \(capture)"
             )
             : Copy.t(
-                "没有终端也能先放着，\(paste) 粘贴，或用菜单抓当前页",
+                "先把材料放在这里，\(paste) 粘贴，或用菜单抓当前页",
                 "You can still stage files, paste with \(paste), or capture from the menu"
             )
     }
@@ -113,11 +113,11 @@ enum HotKeyCopy {
         }
         return captureOK
             ? Copy.t(
-                "未发现终端 Agent。仍可把文件放到左边，或 \(HotKeyCenter.shared.captureChord.label) 抓当前页。也可以点右上角选择已装的 TUI。",
+                "还没选择 AI 来源。可以把文件放到左边，或 \(HotKeyCenter.shared.captureChord.label) 抓当前页。也可点右上角配置自己的模型。",
                 "No terminal agent found. You can still stage files on the left, or capture with \(HotKeyCenter.shared.captureChord.label). The chip can pick an installed TUI."
             )
             : Copy.t(
-                "未发现终端 Agent。仍可把文件放到左边，或用菜单抓当前页。也可以点右上角选择已装的 TUI。",
+                "还没选择 AI 来源。可以把文件放到左边，或用菜单抓当前页。也可点右上角配置自己的模型。",
                 "No terminal agent found. You can still stage files on the left, or capture from the menu. The chip can pick an installed TUI."
             )
     }

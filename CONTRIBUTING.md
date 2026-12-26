@@ -16,7 +16,7 @@ swift run DropAgentCheck
 swift build --product DropAgent
 ```
 
-本机没装 Grok 时，live Grok 检查会跳过，其余仍应通过。抓页、真实终端会话依赖本机权限和已装 Agent，不作为默认门槛。
+默认检查只使用离线测试替身和合成材料，不登录 CLI。完整 BYOK 应用依赖配套 SDK，见 [README](README.md#从源码构建)。真实模型、浏览器和终端验收需单独授权和记录。
 
 图形端到端（需要本机 GUI）：
 

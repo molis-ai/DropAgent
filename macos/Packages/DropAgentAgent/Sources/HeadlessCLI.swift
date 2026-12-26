@@ -5,16 +5,10 @@ public enum HeadlessCLI {
         switch engine {
         case .codex:
             return help.range(of: #"\bexec\b"#, options: .regularExpression) != nil
-        case .grok:
-            return containsFlag(help, "--prompt-file") || containsFlag(help, "--single")
-        case .claude, .cursor, .codebuddy:
+        case .claude:
             return containsFlag(help, "--print") || containsFlag(help, "-p")
         case .gemini:
             return containsFlag(help, "--prompt")
-        case .kimi, .qwen:
-            return containsFlag(help, "--prompt") || containsFlag(help, "-p")
-        case .opencode:
-            return hasRunCommand(help)
         }
     }
 
@@ -22,15 +16,7 @@ public enum HeadlessCLI {
         if let engine = presence.engine {
             return canRunJob(engine: engine, help: help)
         }
-        switch presence.kind {
-        case .cli:
-            return true
-        case .tui:
-            return containsFlag(help, "--print")
-                || containsFlag(help, "--prompt-file")
-                || containsFlag(help, "--prompt")
-                || hasRunCommand(help)
-        }
+        return false
     }
 
     public static func arguments(
@@ -42,17 +28,9 @@ public enum HeadlessCLI {
         switch engine {
         case .codex:
             return CodexCLI.execArguments(request: request, prompt: prompt)
-        case .grok:
-            return grokArguments(help: help, request: request, prompt: prompt)
         case .claude:
             return claudeArguments(help: help, prompt: prompt)
         case .gemini:
-            return geminiArguments(help: help, request: request, prompt: prompt)
-        case .opencode:
-            return opencodeArguments(help: help, request: request, prompt: prompt)
-        case .cursor, .codebuddy:
-            return cursorArguments(help: help, prompt: prompt)
-        case .kimi, .qwen:
             return geminiArguments(help: help, request: request, prompt: prompt)
         }
     }
@@ -66,27 +44,6 @@ public enum HeadlessCLI {
         if let engine = presence.engine {
             return arguments(engine: engine, help: help, request: request, prompt: prompt)
         }
-        if containsFlag(help, "--prompt-file") {
-            return ["--prompt-file", request.promptFile.path]
-        }
-        if containsFlag(help, "--prompt"), !containsFlag(help, "--print") {
-            return ["--prompt", prompt]
-        }
-        if presence.kind == .cli {
-            if containsFlag(help, "--print") {
-                return ["--print", prompt]
-            }
-            return [prompt]
-        }
-        if hasRunCommand(help) {
-            return opencodeArguments(help: help, request: request, prompt: prompt)
-        }
-        if containsFlag(help, "--print") {
-            return claudeArguments(help: help, prompt: prompt)
-        }
-        if containsFlag(help, "--prompt") {
-            return geminiArguments(help: help, request: request, prompt: prompt)
-        }
         return []
     }
 
@@ -99,23 +56,6 @@ public enum HeadlessCLI {
         let option = NSRegularExpression.escapedPattern(for: token)
         return help.range(of: #"(?<![a-zA-Z0-9_-])"# + option + #"(?![a-zA-Z0-9_-])"#,
                           options: .regularExpression) != nil
-    }
-
-    private static func grokArguments(help: String, request: AgentRunRequest, prompt: String) -> [String] {
-        var arguments: [String] = []
-        if containsFlag(help, "--cwd") {
-            arguments.append(contentsOf: ["--cwd", request.workdir.path])
-        }
-        if containsFlag(help, "--prompt-file") {
-            arguments.append(contentsOf: ["--prompt-file", request.promptFile.path])
-        } else if containsFlag(help, "--single") {
-            arguments.append(contentsOf: ["--single", prompt])
-        }
-        if containsFlag(help, "--output-format") {
-            let format = help.contains("streaming-messages-json") ? "streaming-messages-json" : "json"
-            arguments.append(contentsOf: ["--output-format", format])
-        }
-        return arguments
     }
 
     private static func claudeArguments(help: String, prompt: String) -> [String] {
@@ -146,31 +86,6 @@ public enum HeadlessCLI {
             arguments.append(contentsOf: ["-p", prompt])
         }
         return arguments
-    }
-
-    private static func opencodeArguments(help: String, request: AgentRunRequest, prompt: String) -> [String] {
-        var arguments = ["run"]
-        if containsFlag(help, "--dir") {
-            arguments.append(contentsOf: ["--dir", request.workdir.path])
-        }
-        arguments.append(prompt)
-        return arguments
-    }
-
-    private static func cursorArguments(help: String, prompt: String) -> [String] {
-        if containsFlag(help, "--print") {
-            return ["--print", prompt]
-        }
-        if containsFlag(help, "-p") {
-            return ["-p", prompt]
-        }
-        return []
-    }
-
-    private static func hasRunCommand(_ help: String) -> Bool {
-        help.contains("run [message")
-            || help.contains("opencode run")
-            || help.range(of: #"(?m)^\s+run\b"#, options: .regularExpression) != nil
     }
 
 }

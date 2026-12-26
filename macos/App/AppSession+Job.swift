@@ -14,6 +14,7 @@ extension AppSession {
         paneFocus = .input
         if guidedSample == nil { dismissFirstActionHint() }
         let skipped = prepareConfirmation(recipe.fullTitle, kinds: RecipeCatalog.spec(recipe).acceptedKinds)
+        if needsAISetup && RecipeCatalog.spec(recipe).requiresAgent { configureAI() }
         if skipped > 0 {
             errorText = Copy.t(
                 "有 \(skipped) 项不能用「\(Copy.recipeShort(recipe))」",
@@ -31,6 +32,7 @@ extension AppSession {
     }
 
     func prepareConfirmation(_ recipe: String, kinds: Set<ItemKind>) -> Int {
+        sendImages = false
         let ids = Set(recipeBatch.filter { kinds.contains($0.kind) }.map(\.id))
         let skipped = selectedItems.count - ids.count
         guard skipped == 0, ids.count >= (RecipeID.fromStored(recipe)?.minimumCount ?? 1) else {
@@ -61,7 +63,7 @@ extension AppSession {
     }
 
     func confirmRun() async {
-        guard !jobInFlight, runningItems.isEmpty, paneFocus == .input, flushStageEdit() else { return }
+        guard !modelBusy, !jobInFlight, runningItems.isEmpty, paneFocus == .input, flushStageEdit() else { return }
         let batch = confirmedItems
         guard let first = batch.first else {
             syncConfirmDrafts()
@@ -92,9 +94,11 @@ extension AppSession {
         let sources = Set(ids)
         errorText = nil
         let option = choiceID(for: recipe)
-        let runtime = jobRunner == nil ? recipePresence : nil
+        let model = modelExecutor
+        sendImages = false
+        let runtime = jobRunner == nil && model == nil ? recipePresence : nil
         let operation = Task { [job] in
-            try await job.start(itemIDs: ids, recipe: recipe, optionID: option, custom: custom, expectedRuntime: runtime)
+            try await job.start(itemIDs: ids, recipe: recipe, optionID: option, custom: custom, expectedRuntime: runtime, model: model)
         }
         activeRun = operation
         defer { activeRun = nil }
@@ -108,6 +112,10 @@ extension AppSession {
         }
         if let record = shelf.results().first(where: { !previousResults.contains($0.id) && Set($0.sourceItemIDs) == sources }) {
             presentJobResult(sourceIDs: sources)
+            if model == nil, let engine = runtime?.engine {
+                if record.failureReason?.contains("未通过登录验证") == true { cliLoginNeeded = engine }
+                if record.status == .done, cliLoginNeeded == engine, !isLocalRecipe(recipe) { cliLoginNeeded = nil }
+            }
             if let reason = record.failureReason {
                 // The focused result already shows the actionable reason and retry.
                 errorText = paneFocus == .result && selectedResultID == record.id ? nil : Copy.jobMessage(reason)
@@ -136,9 +144,10 @@ extension AppSession {
             return
         }
         guard hasRecipe else {
+            if needsAISetup { configureAI() }
             errorText = hasAgent
                 ? recipeUnavailableText
-                : Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
+                : Copy.t("选择模型或终端后再处理。文件已留在架子上。", "Choose a model or terminal. Files stayed on the shelf.")
             return
         }
         let spec = RecipeCatalog.spec(recipe)
@@ -179,7 +188,9 @@ extension AppSession {
         }
         started = true
         waitingForPages = nil
-        await runBatch(fitted, recipe: recipe)
+        shelf.setSelection(Set(fitted))
+        jobInFlight = false
+        chooseRecipe(recipe)
     }
 
     func presentJobResult(sourceIDs: Set<ItemID>) {

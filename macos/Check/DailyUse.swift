@@ -353,6 +353,10 @@ private func saveRecovery(in root: URL, inbox: URL, jobs: URL, item: Item) throw
         _ = try StageEdit.rescueDrafts(in: moved)
         fail("file used as rescue folder")
     } catch {}
+    try Data("replacement".utf8).write(to: url)
+    expect(!StageEdit.flush(), "unrelated replacement was overwritten")
+    expectEqual(try String(contentsOf: url, encoding: .utf8), "replacement")
+    try FileManager.default.removeItem(at: url)
     expectEqual(StageEdit.read(url), "rescued edits", "failed rescue dropped the only draft")
     guard let folder = try StageEdit.rescueDrafts(in: root),
           let rescue = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first

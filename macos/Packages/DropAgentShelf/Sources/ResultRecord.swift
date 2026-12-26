@@ -17,6 +17,17 @@ public enum ResultStatus: String, Codable, Sendable {
     case failed
 }
 
+public struct ModelUsage: Codable, Equatable, Sendable {
+    public let input: Int?
+    public let output: Int?
+    public let total: Int?
+    public init(input: Int?, output: Int?, total: Int?) {
+        self.input = input
+        self.output = output
+        self.total = total
+    }
+}
+
 public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
     public var id: ResultID
     public var sourceItemIDs: [ItemID]
@@ -30,6 +41,7 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
     public var createdAt: Date
     public var status: ResultStatus
     public var failureReason: String?
+    public var modelUsage: ModelUsage?
 
     public init(
         id: ResultID = ResultID(),
@@ -42,6 +54,7 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
         isolationShown: IsolationShown = .none,
         createdAt: Date = Date(),
         status: ResultStatus = .done,
+        modelUsage: ModelUsage? = nil,
         failureReason: String? = nil
     ) {
         self.id = id
@@ -54,6 +67,7 @@ public struct ResultRecord: Codable, Equatable, Sendable, Identifiable {
         self.isolationShown = isolationShown
         self.createdAt = createdAt
         self.status = status
+        self.modelUsage = modelUsage
         self.failureReason = failureReason
     }
 

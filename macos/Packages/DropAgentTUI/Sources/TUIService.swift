@@ -97,21 +97,6 @@ public struct TUIService: Sendable {
         }
         try shelf.markSent(items)
         prepared = true
-        if presence.kind == .cli, let binary = presence.executable {
-            let help = HeadlessCLI.readHelp(at: binary)
-            session.executable = CLICommand.shellExecutable()
-            session.arguments = ["-l"]
-            session.environment = InteractiveLaunch.isolatedEnvironment(executable: binary, engine: nil, home: isolatedHome)
-                .map { "\($0.key)=\($0.value)" }
-            return PreparedTUISend(
-                cwd: cwd,
-                session: session,
-                injection: CLICommand.line(executable: binary, prompt: injection, help: help),
-                itemIDs: itemIDs,
-                isolatedHome: isolatedHome,
-                feedOnLaunch: true
-            )
-        }
         if let engine = presence.engine {
             InteractiveLaunch.configure(
                 &session,
@@ -130,8 +115,7 @@ public struct TUIService: Sendable {
             session: session,
             injection: injection,
             itemIDs: itemIDs,
-            isolatedHome: isolatedHome,
-            feedOnLaunch: false
+            isolatedHome: isolatedHome
         )
     }
 

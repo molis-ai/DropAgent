@@ -4,21 +4,24 @@ enum SettingsGuideCopy {
     static var dropInTitle: String { Copy.t("添加材料", "Add files") }
     static var dropIn: String {
         Copy.t(
-            "拖到打开的面板任意处、菜单栏图标或轮盘的「加入材料」，即可添加副本。轮盘还可选择总结、提取信息、翻译和转为 Markdown。发给当前 Agent 请用轮盘的「发给终端」。",
-            "Drop onto the open panel, the menu bar icon, or the wheel’s Add files option to add a copy. The wheel also offers summaries, data extraction, translation, and Markdown conversion. To send to the current agent, use the wheel’s Send to terminal option."
+            "拖到打开的面板任意处、菜单栏图标或轮盘的「加入材料」，即可添加副本。轮盘还可选择总结、提取信息、翻译和转为 Markdown。轮盘只准备材料，检查接收方和范围后再发送。",
+            "Drop onto the open panel, the menu bar icon, or the wheel’s Add files option to add a copy. The wheel also offers summaries, data extraction, translation, and Markdown conversion. The wheel prepares materials for review before sending."
         )
     }
 
     static var filesTitle: String { Copy.t("从其他应用添加", "Add from another app") }
-    static func files(observing: Bool) -> String {
+    static func files(observing: Bool, stageFiles: Bool = false) -> String {
         let selection = Copy.t(
             "「加入选中的文件」支持 Finder 和桌面多选。在编辑器中，尝试读取选中或当前打开的本地文件。",
             "Add selected files works with multiple items in Finder and on the desktop. In editors, it looks for selected files or the open local document."
         )
-        let status = observing
+        let history = observing
+            ? Copy.t("剪贴板历史已开启。", "Clipboard history is enabled.")
+            : Copy.t("剪贴板历史已暂停。", "Clipboard monitoring is paused for history.")
+        let status = stageFiles
             ? Copy.t("在其他应用复制本地文件会直接加入材料，原件留在原处。", "Copying local files also adds them as materials. DropAgent keeps the originals in place.")
-            : Copy.t("剪贴板观察已暂停，仍可手动粘贴文件。", "Clipboard monitoring is paused. You can still paste files manually.")
-        return [selection, status].joined(separator: Copy.t("", " "))
+            : Copy.t("未开启自动暂存复制的文件，仍可手动粘贴。剪贴板历史可独立开关。", "Automatic file staging is off. You can still paste manually. Clipboard history has a separate switch.")
+        return [selection, history, status].joined(separator: Copy.t("", " "))
     }
 
     static var acceptsTitle: String { Copy.t("支持的内容", "Supported content") }
@@ -48,8 +51,8 @@ enum SettingsGuideCopy {
     static var writesTitle: String { Copy.t("存储与权限", "Storage and permissions") }
     static var writes: String {
         Copy.t(
-            "材料副本保存在「写入区域」，生成的文件保存在「输出结果」，可在设置中更改位置。快捷动作不覆盖原文件。「对话」使用 Agent 自身权限，不受副本沙箱限制。轮盘投到终端会直接发送副本，内置终端可能自动批准工具调用。",
-            "Copies are saved in Incoming files and generated files in Results. Change these locations in Settings. Actions do not overwrite originals. Chat uses the agent’s own permissions and is not restricted to the copy sandbox. The wheel sends copies directly to the terminal. Preset terminals may approve tool use automatically."
+            "材料副本保存在「写入区域」，生成的文件保存在「输出结果」，可在设置中更改位置。快捷动作不覆盖原文件。选择自己的模型时，确认过的材料发给该服务商。对话可另存为结果。选择外部 CLI 时，终端使用自身权限，不受副本沙箱限制，请核对授权提示。",
+            "Copies are saved in Incoming files and generated files in Results. Change these locations in Settings. Actions do not overwrite originals. With your own model, confirmed materials go to that provider. You can save replies as files. An external CLI uses its own permissions and is not restricted to the copy sandbox. Review permission prompts."
         )
     }
 

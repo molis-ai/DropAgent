@@ -16,7 +16,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .actions: return Copy.t("快捷动作", "Actions")
         case .shortcuts: return Copy.t("快捷键", "Shortcuts")
         case .guide: return Copy.t("使用指南", "Guide")
-        case .machine: return Copy.t("Agent 与存储", "Agent & storage")
+        case .machine: return Copy.t("AI 与存储", "AI & storage")
         case .appearance: return Copy.t("外观", "Appearance")
         }
     }
@@ -47,7 +47,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .actions: return Copy.t("管理动作，设置动作栏的内容与顺序。", "Manage actions and arrange the action bar.")
         case .shortcuts: return Copy.t("设置打开面板、添加文件和抓取网页的快捷键。", "Set shortcuts for the panel, selected files, and page capture.")
         case .guide: return Copy.t("了解材料导入、文件处理和结果导出。", "Learn how to add files, run actions, and export results.")
-        case .machine: return Copy.t("选择本机 Agent，以及材料副本和结果的存放位置。", "Choose your local agent and where copies and results are stored.")
+        case .machine: return Copy.t("配置自己的模型、外部 CLI 和文件存放位置。", "Configure your models, external CLIs and file storage.")
         case .appearance: return Copy.t("设置主题、语言和拖放显示。", "Set the theme, language, and drop wheel visibility.")
         }
     }
@@ -180,8 +180,9 @@ struct SettingsPane: View {
         case .machine:
             VStack(alignment: .leading, spacing: 22) {
                 if session.machineBusy { Text(session.busySettingsMessage).font(.system(size: 12)).foregroundStyle(Palette.warning) }
-                SettingsWorkspace(session: session).disabled(session.machineBusy)
+                ModelSettings(session:session)
                 SettingsRuntime(session: session).disabled(session.machineBusy)
+                SettingsWorkspace(session: session).disabled(session.machineBusy)
             }
         case .appearance:
             SettingsLook(session: session)

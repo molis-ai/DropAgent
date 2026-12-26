@@ -31,6 +31,12 @@ enum PanelE2E {
 
         guard let panel = delegate.panel, let screen = panel.screen else { fail("no live panel") }
         let visible = screen.visibleFrame
+        // Replay an upper display whose visible top changed after presentation.
+        var displaced = panel.frame
+        displaced.origin.y = visible.maxY - displaced.height + 120
+        panel.setFrame(displaced, display:true)
+        delegate.constrainPresentedPanel()
+        checkVisible(delegate, stage:"post-presentation correction", atMenu:true)
         var dragged = panel.frame
         dragged.origin = NSPoint(x: visible.minX + 24, y: visible.minY + 24)
         panel.beginUserMove(at: NSPoint(x: panel.frame.minX + 500, y: panel.frame.maxY - 60))

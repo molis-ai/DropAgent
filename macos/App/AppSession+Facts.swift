@@ -4,8 +4,9 @@ import Foundation
 
 extension AppSession {
     var selectedItems: [Item] { shelf.selectedItems() }
-    var hasAgent: Bool { presence.executable != nil }
+    var hasAgent: Bool { currentModel != nil || (settings.connectionID == nil && presence.executable != nil) }
     var canSendToTUI: Bool {
+        if currentModel != nil { return !machineBusy && !isCapturing && !chatMaterials.contains(where: \.isAwaitingPage) }
         guard paneFocus != .clipboard, hasAgent, !isCapturing, !preparingTUI, pendingTUI == nil else { return false }
         if paneFocus == .result {
             return !selectedResults.isEmpty && selectedResults.allSatisfy { $0.output != nil }
@@ -16,6 +17,7 @@ extension AppSession {
         return true
     }
     var composerPlaceholder: String {
+        if currentModel != nil { return Copy.t("写下问题，回车确认发送", "Ask a question, then review before sending") }
         if preparingTUI { return Copy.t("正在准备副本…", "Preparing copies…") }
         if hasAgent == false { return Copy.t("未发现终端 Agent", "No terminal agent found") }
         if isCapturing { return Copy.t("正在抓当前页", "Capturing the current page") }
@@ -41,10 +43,12 @@ extension AppSession {
     }
 
     var hasRecipe: Bool {
+        if currentModel != nil { return true }
+        if settings.connectionID != nil { return false }
         let key = presence.runtimeKey
         return key.isEmpty == false && key == recipePresence.runtimeKey
     }
-    var tuiTitle: String { presence.shortTitle }
+    var tuiTitle: String { currentModel?.displayName ?? presence.shortTitle }
     var showsSetupCard: Bool {
         SetupCardPolicy.shouldShowCard(
             dismissed: prefs.setupCardDismissed,
@@ -96,7 +100,14 @@ extension AppSession {
         if isLocalRecipe(activeRecipeID) {
             return Copy.t("本机识别，不发送。", "On-device recognition, not sent.")
         }
+        if currentModel != nil {
+            let warning = activeRecipeID == .redact ? Copy.t("脱敏前的原文将发送给服务商。分享前请核对脱敏范围。", "Unredacted text will reach the provider.") : ""
+            return modelTarget + "\n" + warning + (sendImages ? Copy.t("图片与 PDF 以页图发送，可能计费。","Sending image data and PDF pages. Charges may apply.") : Copy.t("发送正文（含本机识别文字），可能计费。", "Send text including local OCR. Charges may apply."))
+        }
         if hasRecipe {
+            if activeRecipeID == .redact {
+                return Copy.t("\(tuiTitle) 可能将脱敏前的原文发送给模型服务，请核对结果。", "\(tuiTitle) may send unredacted content to its provider. Review the result.")
+            }
             return Copy.t("\(tuiTitle) 处理副本，可能将内容发送给模型服务。", "\(tuiTitle) processes copies and may send content to its model provider.")
         }
         return HotKeyCopy.recipeActorLine(hasRecipe: hasRecipe, hasAgent: hasAgent, tuiTitle: tuiTitle)
@@ -109,6 +120,7 @@ extension AppSession {
             return Copy.t("本机识别，不发送", "On-device, not sent")
         }
         guard hasRecipe else { return Copy.t("无执行入口", "No exec entry") }
+        if currentModel != nil { return Copy.t("模型无文件权限", "No file access") }
         if recipePresence.isolation == .workspace {
             return Copy.t("已请求 Workspace Sandbox", "Workspace sandbox requested")
         }
@@ -119,7 +131,7 @@ extension AppSession {
             return Copy.t("仅任务目录", "Job folder only")
         }
         guard hasRecipe else { return Copy.t("无执行入口", "No exec entry") }
-        if recipePresence.isolation == .workspace { return Copy.t("仅任务目录", "Job folder only") }
+        if currentModel != nil || recipePresence.isolation == .workspace { return Copy.t("仅任务目录", "Job folder only") }
         return Copy.t("未确认仅任务目录", "Job-folder limit unconfirmed")
     }
     var recipeNetworkFact: String {
@@ -127,6 +139,7 @@ extension AppSession {
             return Copy.t("关", "Off")
         }
         guard hasRecipe else { return Copy.t("无执行入口", "No exec entry") }
+        if currentModel != nil { return Copy.t("仅模型服务", "Model only") }
         if recipePresence.isolation != .workspace { return Copy.t("未确认", "Unconfirmed") }
         let wants = confirmRecipeID.map { $0 != .shortcut && RecipeCatalog.spec($0).needsNetwork } ?? false
         return wants ? Copy.t("请求开启", "Requested on") : Copy.t("请求关闭", "Requested off")
@@ -142,6 +155,7 @@ extension AppSession {
         if selectedItems.contains(where: { $0.status == .confirm || $0.status == .running }) {
             return keys
         }
+        if currentModel != nil { return modelTarget + " · " + Copy.t("确认后发送所选内容。", "Review selected content before sending.") + "\n" + keys }
         return HotKeyCopy.footer(hasAgent: hasAgent, tuiTitle: tuiTitle, toggleOK: hotKeyToggleOK, captureOK: hotKeyCaptureOK, filesOK: hotKeyFilesOK)
     }
 
@@ -159,12 +173,12 @@ extension AppSession {
     func canRunRecipe(_ recipe: RecipeID) -> Bool {
         guard paneFocus == .input, !jobInFlight, runningItems.isEmpty,
               !selectedItems.contains(where: \.isAwaitingPage), recipeFitsSelection(recipe) else { return false }
-        if RecipeCatalog.spec(recipe).requiresAgent { return hasRecipe }
+        if RecipeCatalog.spec(recipe).requiresAgent { return !modelBusy && (hasRecipe || (needsAISetup && !showsRunConfirmation)) }
         return true
     }
 
     var canConfirmRun: Bool {
-        guard showsRunConfirmation, !jobInFlight, runningItems.isEmpty,
+        guard showsRunConfirmation, !modelBusy, !jobInFlight, runningItems.isEmpty,
               !selectedItems.contains(where: \.isAwaitingPage) else { return false }
         if shortcut(stored: confirmStoredRecipe) != nil {
             return canConfirmShortcut
@@ -213,7 +227,7 @@ extension AppSession {
             if canRunRecipe(.pdfText) {
                 return "这份 PDF 可以抽出文字。其他动作需要终端 Agent。"
             }
-            return "安装终端 Agent 后可发送。现在只能暂存，或点右上角选择已装的 TUI。"
+            return "点右上角配置自己的模型或选择终端。图片和 PDF 可在本机提取文字。"
         }
         if hasRecipe == false {
             if canRunRecipe(.imageText) {

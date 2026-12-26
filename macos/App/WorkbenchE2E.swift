@@ -35,6 +35,7 @@ enum WorkbenchE2E {
         board.setString("本周待办：完善文件预览与结果对照。", forType: .string)
         session.notePasteboard(board, stageFiles: false)
         await shot("01-material", host, out)
+        require(sample.parts.first?.url != sample.sourceURL, "preview must use a copy")
         await verifyPDF(host, sample: sample, pageImage: out.appendingPathComponent("01a-pdfkit-page.png"))
         require(contains(host, "shelf-search") && contains(host, "shelf-add"), "search field or add button missing")
         require(contains(host, "item-copy") && contains(host, "hide-item") && contains(host, "delete-item"), "material row actions missing")
@@ -61,7 +62,11 @@ enum WorkbenchE2E {
         session.toggleComparison()
         require(session.comparisonSource?.id == sample.id, "wrong comparison source")
         await shot("04-compare", host, out)
-        await verifyPDF(host, sample: sample, pageImage: out.appendingPathComponent("04a-pdfkit-source.png"))
+        guard let snapshot = session.comparisonSource, let copy = snapshot.parts.first?.url,
+              copy.deletingLastPathComponent().lastPathComponent == "input",
+              copy != sample.parts.first?.url, copy != sample.sourceURL, (try? Data(contentsOf:copy)) == original
+        else { fail("comparison does not use a frozen copy") }
+        await verifyPDF(host, sample: snapshot, pageImage: out.appendingPathComponent("04a-pdfkit-source.png"))
         session.setAppearance(.dark)
         await shot("05-compare-dark", host, out)
         session.setAppearance(.light)
@@ -256,7 +261,7 @@ enum WorkbenchE2E {
         let currentEngine = session.agent.settings.tuiEngine
         let currentRoot = DropAgentPaths.jobs
         session.setWorkspaceFolder(.jobs, url: DropAgentPaths.root.appendingPathComponent("elsewhere"))
-        session.setTUIPreference(currentEngine == .grok ? .codex : .grok)
+        session.setTUIPreference(currentEngine == .codex ? .codex : .codex)
         require(DropAgentPaths.jobs == currentRoot && session.agent.settings.tuiEngine == currentEngine, "switched workspace or runtime during active operation")
         session.dismissError()
         await shot("08-running", host, out)
@@ -344,15 +349,24 @@ enum WorkbenchE2E {
         host.frame.size = size
         session.setLanguage(.zh)
         session.selectResult(result.id)
-        session.shelf.patchResult(id: result.id) { $0.sourceItemIDs.append(folderItem.id) }
+        do { _ = try await session.job.start(itemIDs:[sample.id,folderItem.id],recipe:.brief) }
+        catch { fail("two-input job failed: \(error)") }
+        guard let combined = session.shelf.results().first(where: { $0.sourceItemIDs == [sample.id,folderItem.id] }) else {
+            fail("no combined result")
+        }
         session.refresh()
+        session.selectResult(combined.id)
         session.comparisonSourceID = folderItem.id
         require(session.comparisonSource?.id == folderItem.id, "multiple source choice ignored")
         session.hideItem(sample.id)
         session.hideItem(folderItem.id)
-        require(session.comparisonSources.isEmpty, "missing sources not removed")
+        require(session.comparisonSources.map(\.id) == [sample.id,folderItem.id], "lost frozen comparisons")
+        session.shelf.patchResult(id: combined.id) { $0.sourceItemIDs = [ItemID()] }
+        session.refresh()
+        require(session.comparisonSources.isEmpty, "mismatched snapshot must not expose other files")
         await shot("12-missing-source", host, out)
         session.hideResult(result.id)
+        session.hideResult(combined.id)
         require(session.selectedResultID == nil && session.paneFocus == .input, "deleted result left dead selection")
         for item in session.items { session.hideItem(item.id) }
         let memo = DropAgentPaths.root.appendingPathComponent("周五工作备忘.md")
@@ -453,6 +467,8 @@ enum WorkbenchE2E {
         board.clearContents()
         board.writeObjects([file as NSURL])
         let start = session.items.count
+        session.prefs.observeClipboard = true
+        session.prefs.stageCopiedFiles = true
         session.startClipWatch()
         defer { session.clipWatchTask?.cancel(); session.clipWatchTask = nil }
         try? await Task.sleep(for: .milliseconds(700))
@@ -580,7 +596,7 @@ enum WorkbenchE2E {
             if let reader = mountedReader(host), !reader.isHiddenOrHasHiddenAncestor,
                let document = reader.document, let page = document.page(at: 0),
                let file = document.documentURL, let staged = sample.parts.first?.url,
-               file.standardizedFileURL == staged.standardizedFileURL, file != sample.sourceURL {
+               file.resolvingSymlinksInPath() == staged.resolvingSymlinksInPath() {
                 reader.layoutDocumentView()
                 let area = reader.convert(page.bounds(for: reader.displayBox), from: page)
                     .intersection(reader.visibleRect).intersection(reader.bounds)

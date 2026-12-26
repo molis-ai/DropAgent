@@ -4,55 +4,57 @@ public struct AgentSettings: Codable, Equatable, Sendable {
     public var executableOverride: String?
     public var tuiEngine: TUIEnginePreference
     public var tuiOverrides: [String: String]
-    public var customRuntimes: [CustomRuntime]
-    public var selectedCustomID: String?
+    public var connectionID: UUID?
 
     public init(
         executableOverride: String? = nil,
-        tuiEngine: TUIEnginePreference = .auto,
+        tuiEngine: TUIEnginePreference = .unselected,
         tuiOverrides: [String: String] = [:],
-        customRuntimes: [CustomRuntime] = [],
-        selectedCustomID: String? = nil
+        connectionID: UUID? = nil
     ) {
         self.executableOverride = executableOverride
         self.tuiEngine = tuiEngine
         self.tuiOverrides = tuiOverrides
-        self.customRuntimes = customRuntimes
-        self.selectedCustomID = selectedCustomID
+        self.connectionID = connectionID
     }
 
     enum CodingKeys: String, CodingKey {
         case executableOverride
         case tuiEngine
         case tuiOverrides
-        case customRuntimes
+        case connectionID
         case selectedCustomID
+        case runtimeFormat
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         executableOverride = try container.decodeIfPresent(String.self, forKey: .executableOverride)
         if let raw = try container.decodeIfPresent(String.self, forKey: .tuiEngine) {
-            tuiEngine = TUIEnginePreference(rawValue: raw) ?? .auto
+            tuiEngine = TUIEnginePreference(rawValue: raw) ?? .unselected
         } else {
-            tuiEngine = .auto
+            tuiEngine = .unselected
         }
         tuiOverrides = try container.decodeIfPresent([String: String].self, forKey: .tuiOverrides) ?? [:]
-        customRuntimes = try container.decodeIfPresent([CustomRuntime].self, forKey: .customRuntimes) ?? []
-        selectedCustomID = try container.decodeIfPresent(String.self, forKey: .selectedCustomID)
+        connectionID = try container.decodeIfPresent(UUID.self, forKey: .connectionID)
+        if container.contains(.selectedCustomID) || connectionID != nil { tuiEngine = .unselected }
+        if let file = executableOverride, !file.hasPrefix("/") || (file as NSString).lastPathComponent != "codex" {
+            executableOverride = nil
+        }
+        tuiOverrides = tuiOverrides.filter {
+            AgentEngine(rawValue: $0.key) != nil && $0.value.hasPrefix("/") && ($0.value as NSString).lastPathComponent == $0.key
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(1, forKey: .runtimeFormat)
         try container.encodeIfPresent(executableOverride, forKey: .executableOverride)
         try container.encode(tuiEngine, forKey: .tuiEngine)
         if tuiOverrides.isEmpty == false {
             try container.encode(tuiOverrides, forKey: .tuiOverrides)
         }
-        if customRuntimes.isEmpty == false {
-            try container.encode(customRuntimes, forKey: .customRuntimes)
-        }
-        try container.encodeIfPresent(selectedCustomID, forKey: .selectedCustomID)
+        try container.encodeIfPresent(connectionID, forKey: .connectionID)
     }
 }
 

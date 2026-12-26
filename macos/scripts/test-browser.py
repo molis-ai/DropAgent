@@ -52,7 +52,7 @@ def main():
     parser.add_argument("executable", type=pathlib.Path)
     parser.add_argument("browser", type=pathlib.Path, nargs="?", help="Google Chrome for Testing.app or Chromium.app")
     parser.add_argument("--full", action="store_true")
-    parser.add_argument("--live-markdown", choices=["codex", "grok"],
+    parser.add_argument("--live-markdown", choices=["codex", "claude", "gemini"],
                         help="Send the synthetic article to this CLI in background. No browser window.")
     args = parser.parse_args()
     if args.live_markdown:
@@ -82,7 +82,7 @@ def main():
     run = pathlib.Path(tempfile.mkdtemp(prefix="dropagent-browser-"))
     print("artifacts=" + str(run), flush=True)
     env = os.environ.copy()
-    for name in ("CODEX_HOME", "GROK_HOME", "CLAUDE_CONFIG_DIR", "DROPAGENT_ROOT"):
+    for name in ("CODEX_HOME", "GEMINI_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "DROPAGENT_ROOT"):
         folder = run / name
         folder.mkdir(mode=0o700)
         env[name] = str(folder)

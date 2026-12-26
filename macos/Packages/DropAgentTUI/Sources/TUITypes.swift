@@ -8,7 +8,6 @@ public struct PreparedTUISend: Equatable, Sendable {
     public var injection: String
     public var itemIDs: [ItemID]
     public var isolatedHome: URL
-    public var feedOnLaunch: Bool
 }
 
 public enum TUIError: Error, Equatable, Sendable {

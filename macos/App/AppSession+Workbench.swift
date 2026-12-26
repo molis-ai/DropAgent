@@ -105,7 +105,7 @@ extension AppSession {
         }
     }
 
-    var comparisonSources: [Item] { selectedResult?.sourceItemIDs.compactMap { shelf.item(id: $0) } ?? [] }
+    var comparisonSources: [Item] { selectedResult.map { job.inputSnapshots(for: $0) } ?? [] }
     var comparisonSource: Item? { comparisonSources.first { $0.id == comparisonSourceID } ?? comparisonSources.first }
 
     func toggleComparison() {

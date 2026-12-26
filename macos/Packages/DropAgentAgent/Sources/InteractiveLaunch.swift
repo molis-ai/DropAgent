@@ -34,15 +34,7 @@ public enum InteractiveLaunch {
                 "--disable", "hooks",
                 "--disable", "computer_use",
                 "--no-alt-screen",
-                "--ask-for-approval", "never",
                 "-C", cwd.path,
-                injection,
-            ]
-        case .grok:
-            return [
-                "--no-alt-screen",
-                "--always-approve",
-                "--cwd", cwd.path,
                 injection,
             ]
         case .claude:
@@ -50,20 +42,11 @@ public enum InteractiveLaunch {
                 "--strict-mcp-config",
                 "--mcp-config", isolatedHome.appendingPathComponent("mcp.json").path,
                 "--setting-sources", "",
-                "--permission-mode", "bypassPermissions",
                 // The PTY already starts in cwd. A variadic --add-dir absorbs the message.
                 injection,
             ]
         case .gemini:
-            return ["--yolo", "--prompt", injection]
-        case .opencode:
-            return [cwd.path, "--auto", "--prompt", injection]
-        case .cursor, .kimi:
-            return ["--yolo", injection]
-        case .codebuddy:
-            return ["--dangerously-skip-permissions", injection]
-        case .qwen:
-            return ["--yolo", "--prompt", injection]
+            return ["--prompt-interactive", injection]
         }
     }
 
@@ -85,24 +68,15 @@ public enum InteractiveLaunch {
                 || $0.hasPrefix("OPENCODE_DISABLE_DEFAULT_PLUGINS=")
                 || $0.hasPrefix("OPENCODE_DISABLE_CLAUDE_CODE=")
         }
-        env.removeAll { $0.hasPrefix("HOME=") || $0.hasPrefix("GROK_MEMORY=") }
+        env.removeAll { $0.hasPrefix("HOME=") }
         env.append("HOME=\(isolatedHome.path)")
         switch engine {
         case .codex:
             env.append("CODEX_HOME=\(isolatedHome.path)")
-        case .grok:
-            env.append("GROK_HOME=\(isolatedHome.path)")
-            env.append("GROK_MEMORY=0")
         case .claude:
             env.append("CLAUDE_CONFIG_DIR=\(isolatedHome.path)")
         case .gemini:
             env.append("GEMINI_CONFIG_DIR=\(isolatedHome.path)")
-        case .opencode:
-            env.append("OPENCODE_CONFIG_DIR=\(isolatedHome.path)")
-            env.append("OPENCODE_DISABLE_DEFAULT_PLUGINS=1")
-            env.append("OPENCODE_DISABLE_CLAUDE_CODE=1")
-        case .cursor, .kimi, .codebuddy, .qwen:
-            break
         }
         return env
     }
@@ -127,15 +101,7 @@ public enum InteractiveLaunch {
         let bin = executable.deletingLastPathComponent().path
         let extras = [
             bin,
-            "\(home)/.grok/bin",
             "\(home)/.local/bin",
-            "\(home)/.opencode/bin",
-            "\(home)/.cursor/bin",
-            "\(home)/.kimi-code/bin",
-            "\(home)/.codebuddy/bin",
-            "\(home)/.qwen/bin",
-            "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin",
-            "\(home)/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
             "/usr/bin",

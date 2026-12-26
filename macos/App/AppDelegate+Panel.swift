@@ -38,6 +38,7 @@ extension AppDelegate {
         panel.level = PanelIdle.activeLevel
         PanelIdle.attachToActiveSpace(panel)
         panelGeneration += 1
+        let generation = panelGeneration
         let skipMotion = shouldSkipPanelMotion || panel.isVisible
         if !panel.isVisible && !session.settingsOpen && !session.otherOpen {
             // AppKit initially picks the first text field. Leave shortcuts on the shelf
@@ -53,6 +54,10 @@ extension AppDelegate {
         if skipMotion {
             PanelIdle.applyActive(to: panel)
             panel.makeKeyAndOrderFront(nil)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.panelGeneration == generation else { return }
+                self.constrainPresentedPanel()
+            }
             panel.invalidateShadow()
             refreshStatus()
             return
@@ -70,8 +75,10 @@ extension AppDelegate {
             panel.animator().setFrame(target, display: true)
         }, completionHandler: { [weak self] in
             Task { @MainActor in
-                self?.applyingPanelFrame = false
-                self?.panel?.invalidateShadow()
+                guard let self, self.panelGeneration == generation else { return }
+                self.applyingPanelFrame = false
+                self.constrainPresentedPanel()
+                self.panel?.invalidateShadow()
             }
         })
         refreshStatus()
@@ -318,6 +325,19 @@ extension AppDelegate {
         hosting?.frame = NSRect(origin: .zero, size: frame.size)
         applyingPanelFrame = false
         panel.invalidateShadow()
+    }
+
+    // AppKit may move the window when attaching it to the active Space.
+    // Check the final screen, without ordering, activating or saving a move.
+    func constrainPresentedPanel() {
+        guard let panel, panel.isVisible, let screen = panel.screen,
+              !applyingPanelFrame, !panel.userMoving, !panel.userResizing, panel.attachedSheet == nil,
+              !screen.visibleFrame.contains(panel.frame) else { return }
+        let corrected = PanelPlacement.clamp(panel.frame, visible: screen.visibleFrame)
+        applyingPanelFrame = true
+        panel.setFrame(corrected, display: true)
+        hosting?.frame = NSRect(origin: .zero, size: corrected.size)
+        applyingPanelFrame = false
     }
 
     func rememberPanelOrigin() {

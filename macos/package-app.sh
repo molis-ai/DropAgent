@@ -14,6 +14,7 @@ else
   swift build --configuration "$BUILD_CONFIGURATION" --product DropAgent
 fi
 BIN_DIR="$(swift build --configuration "$BUILD_CONFIGURATION" --show-bin-path)"
+bash "$ROOT/scripts/build-prologue.sh"
 
 APP="$ROOT/dist/DropAgent.app"
 BUNDLE_ID="local.dropagent"
@@ -43,6 +44,7 @@ ICNS="$APP/Contents/Resources/DropAgent.icns"
 mkdir -p "$APP/Contents/Resources" "$ICONSET"
 cp "$ROOT/../LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/../NOTICE" "$APP/Contents/Resources/NOTICE"
+cp "$ROOT/.build/prologue/prologue.js" "$APP/Contents/Resources/prologue.js"
 ditto "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP/Contents/Resources/SwiftTerm_SwiftTerm.bundle"
 swift "$ICON_SRC" "$ICON_PNG"
 sips -z 16 16     "$ICON_PNG" --out "$ICONSET/icon_16x16.png" >/dev/null

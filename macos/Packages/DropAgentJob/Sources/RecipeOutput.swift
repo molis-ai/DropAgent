@@ -23,7 +23,7 @@ public enum RecipeOutput {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
-    private static func validBody(_ text: String, named name: String, extraction: String?) -> String? {
+    static func validBody(_ text: String, named name: String, extraction: String?) -> String? {
         let body = finalize(text, fileName: name)
         guard !body.utf8.contains(0) else { return nil }
         if name.lowercased().hasSuffix(".json") { return isJSON(body, extraction: extraction) ? body : nil }

@@ -25,6 +25,7 @@ enum DropAgentCheck {
         do {
             try shelf()
             try await dailyUse()
+            try await modelActions()
             try htmlMarkdown()
             try readableHTML()
             try browserFront()
@@ -58,7 +59,6 @@ enum DropAgentCheck {
             try await pasteboardWebFolderLands()
             try await pasteboardFolderLands()
             try await pasteboardClipLands()
-            try await liveGrok()
             if checkFrontBrowser {
                 try await liveCapture()
             } else {
@@ -1663,13 +1663,13 @@ private func agent() throws {
     expectEqual(IsolationShown.workspace.spokenFact, service.isolationCopy(for: workspace))
     expect(!service.isolationCopy(for: workspace).contains("完全看不到"), "no overclaim")
 
-    let grokUnknown = AgentPresence.grok(path: URL(fileURLWithPath: "/opt/homebrew/bin/grok"), isolation: .unknown)
-    expectEqual(service.isolationCopy(for: grokUnknown), "未确认工作区限制，仍在副本目录跑")
-    expect(!service.isolationCopy(for: grokUnknown).contains("Workspace"), "grok no workspace")
-    let grokTUI = AgentPresence.grok(path: URL(fileURLWithPath: "/opt/homebrew/bin/grok"), isolation: .tui)
-    expectEqual(service.isolationCopy(for: grokTUI), "在终端执行，不是副本沙箱")
-    expectEqual(IsolationShown.tui.spokenFact, service.isolationCopy(for: grokTUI))
-    expectEqual(IsolationGrade.tui.spokenFact, service.isolationCopy(for: grokTUI))
+    let claudeUnknown = AgentPresence.claude(path: URL(fileURLWithPath: "/opt/homebrew/bin/claude"), isolation: .unknown)
+    expectEqual(service.isolationCopy(for: claudeUnknown), "未确认工作区限制，仍在副本目录跑")
+    expect(!service.isolationCopy(for: claudeUnknown).contains("Workspace"), "claude no workspace")
+    let claudeTUI = AgentPresence.claude(path: URL(fileURLWithPath: "/opt/homebrew/bin/claude"), isolation: .tui)
+    expectEqual(service.isolationCopy(for: claudeTUI), "在终端执行，不是副本沙箱")
+    expectEqual(IsolationShown.tui.spokenFact, service.isolationCopy(for: claudeTUI))
+    expectEqual(IsolationGrade.tui.spokenFact, service.isolationCopy(for: claudeTUI))
     expectEqual(IsolationShown.none.spokenFact, nil)
 
     let request = AgentRunRequest(
@@ -1678,25 +1678,10 @@ private func agent() throws {
         outputFile: URL(fileURLWithPath: "/tmp/out.md"),
         isolation: .workspace
     )
-    let grokHelp = """
-      --cwd <CWD>
-      --prompt-file <PATH>
-      --output-format <OUTPUT_FORMAT>
-  -p, --single <PROMPT>
-      --always-approve
-      --permission-mode bypassPermissions
-"""
-    expect(HeadlessCLI.canRunJob(engine: .grok, help: grokHelp), "grok job")
-    expect(!HeadlessCLI.canRunJob(engine: .grok, help: "Grok Build TUI"), "grok tui only")
     expect(HeadlessCLI.canRunJob(engine: .claude, help: "use -p/--print for non-interactive"), "claude job")
     expect(HeadlessCLI.canRunJob(engine: .codex, help: "Commands:\n  exec              Run Codex non-interactively"), "codex job")
     expect(!HeadlessCLI.canRunJob(engine: .codex, help: "Auto-approve all tool executions"), "executions is not exec")
     expect(HeadlessCLI.canRunJob(engine: .gemini, help: "  --prompt <prompt>"), "gemini job")
-    let grokArgs = HeadlessCLI.arguments(engine: .grok, help: grokHelp, request: request, prompt: "hello")
-    expect(grokArgs.contains("--prompt-file"), "grok prompt file")
-    expect(grokArgs.contains("--cwd"), "grok cwd")
-    expect(!grokArgs.contains("--always-approve"), "grok no always-approve")
-    expect(!grokArgs.contains("bypassPermissions"), "grok no bypass")
     let claudeArgs = HeadlessCLI.arguments(
         engine: .claude,
         help: "-p, --print\n--output-format\n--add-dir\n--dangerously-skip-permissions",
@@ -1714,12 +1699,12 @@ private func agent() throws {
     let binary = try plantHelpBinary(in: root, name: "codex", help: "Commands:\n  exec              Run Codex non-interactively\n")
     let found = AgentService(
         runner: StubExecutor(sandbox: true),
-        settings: AgentSettings(executableOverride: binary.path),
+        settings: AgentSettings(executableOverride: binary.path, tuiEngine: .codex),
         fileManager: FixtureFileManager(),
         pathEnvironment: "/does/not/exist",
         home: root
     )
-    expectEqual(found.discover(settings: AgentSettings(executableOverride: binary.path)), .codex(path: binary, isolation: .workspace))
+    expectEqual(found.discover(settings: AgentSettings(executableOverride: binary.path, tuiEngine: .codex)), .codex(path: binary, isolation: .workspace))
 
     let missing = AgentService(runner: StubExecutor(), fileManager: FixtureFileManager(), pathEnvironment: "/empty", home: URL(fileURLWithPath: "/tmp/no-home-\(UUID().uuidString)"))
     expectEqual(missing.discover(settings: AgentSettings()), AgentPresence.none)
@@ -1749,7 +1734,7 @@ private func agent() throws {
     expect(recipeEnv["CODEX_HOME"] == nil, "recipe does not inherit CODEX_HOME")
     expectEqual(recipeEnv["HOME"], FileManager.default.homeDirectoryForCurrentUser.path)
     let printEnv = InteractiveLaunch.processEnvironmentMap(
-        executable: URL(fileURLWithPath: "/usr/local/bin/grok")
+        executable: URL(fileURLWithPath: "/usr/local/bin/claude")
     )
     expect(printEnv["PATH"]?.contains("/usr/local/bin") == true, "printcli path has binary dir")
     expect(printEnv["PATH"]?.contains(".local/bin") == true, "printcli path has local bin")
@@ -1762,18 +1747,14 @@ private func agent() throws {
 
     let decoded = try JSONDecoder().decode(AgentSettings.self, from: Data(#"{"executableOverride":"/opt/codex"}"#.utf8))
     expectEqual(decoded.executableOverride, "/opt/codex")
-    expectEqual(decoded.tuiEngine, .auto)
+    expectEqual(decoded.tuiEngine, .unselected)
     let oldCLI = try JSONDecoder().decode(AgentSettings.self, from: Data(#"{"tuiEngine":"llm"}"#.utf8))
-    expectEqual(oldCLI.tuiEngine, .auto)
+    expectEqual(oldCLI.tuiEngine, .unselected)
     let oldChat = try JSONDecoder().decode(AgentSettings.self, from: Data(#"{"tuiEngine":"aichat"}"#.utf8))
-    expectEqual(oldChat.tuiEngine, .auto)
+    expectEqual(oldChat.tuiEngine, .unselected)
 
     let bothRoot = try tempDir()
-    let grokBin = try plantHelpBinary(
-        in: bothRoot,
-        name: "grok",
-        help: "      --cwd <CWD>\n      --prompt-file <PATH>\n  -p, --single <PROMPT>\n      --output-format\n"
-    )
+    _ = try plantHelpBinary(in: bothRoot, name: "other", help: "--print")
     let claudeBin = try plantHelpBinary(
         in: bothRoot,
         name: "claude",
@@ -1791,200 +1772,31 @@ private func agent() throws {
         pathEnvironment: bothRoot.path,
         home: bothRoot
     )
-    let autoTUI = mixed.tuiPresence(settings: AgentSettings(tuiEngine: .auto))
-    expectEqual(autoTUI.engine, .grok)
-    expectEqual(autoTUI.executable, grokBin)
-    expectEqual(mixed.recipePresence(settings: AgentSettings()).engine, .grok)
+    expectEqual(mixed.tuiPresence(settings: .init()), .none)
+    expectEqual(mixed.recipePresence(settings: .init()), .none)
     let forced = mixed.tuiPresence(settings: AgentSettings(tuiEngine: .codex))
     expectEqual(forced.engine, .codex)
-    let claudeTUI = mixed.tuiPresence(settings: AgentSettings(tuiEngine: .claude))
-    expectEqual(claudeTUI.executable, claudeBin)
+    let mixedClaude = mixed.tuiPresence(settings: AgentSettings(tuiEngine: .claude))
+    expectEqual(mixedClaude.executable, claudeBin)
     let missingGemini = mixed.tuiPresence(settings: AgentSettings(tuiEngine: .gemini))
     expectEqual(missingGemini, AgentPresence.none)
     let names = mixed.installedEngines(settings: AgentSettings()).compactMap(\.engine)
-    expect(names.contains(.grok) && names.contains(.claude) && names.contains(.codex), "installed three")
+    expect(Set(names) == [.codex, .claude], "only explicitly supported engines")
     expect(!names.contains(.gemini), "gemini absent")
-
-    let grokOnlyRoot = try tempDir()
-    let grokOnlyBin = grokOnlyRoot.appendingPathComponent("grok")
-    try Data("#!/bin/sh\n".utf8).write(to: grokOnlyBin)
-    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: grokOnlyBin.path)
-    let grokOnly = AgentService(
-        runner: StubExecutor(sandbox: true),
-        settings: AgentSettings(),
-        fileManager: FixtureFileManager(),
-        pathEnvironment: grokOnlyRoot.path,
-        home: grokOnlyRoot
-    )
-    expectEqual(grokOnly.tuiPresence(settings: AgentSettings()).engine, .grok)
-    expectEqual(grokOnly.recipePresence(settings: AgentSettings()), .none)
-
-    let grokJobRoot = try tempDir()
-    let grokJobBin = try plantHelpBinary(
-        in: grokJobRoot,
-        name: "grok",
-        help: "      --prompt-file <PATH>\n  -p, --single <PROMPT>\n"
-    )
-    let grokJobAgent = AgentService(
-        runner: StubExecutor(sandbox: true),
-        settings: AgentSettings(),
-        fileManager: FixtureFileManager(),
-        pathEnvironment: grokJobRoot.path,
-        home: grokJobRoot
-    )
-    expectEqual(grokJobAgent.tuiPresence(settings: AgentSettings()).engine, .grok)
-    expectEqual(grokJobAgent.recipePresence(settings: AgentSettings()), .grok(path: grokJobBin, isolation: .unknown))
-    expectEqual(grokJobAgent.tuiPresence(settings: AgentSettings(tuiEngine: .claude)), .none)
 
     let claudeForced = mixed.recipePresence(settings: AgentSettings(tuiEngine: .claude))
     expectEqual(claudeForced.engine, .claude)
     expectEqual(claudeForced.isolation, .unknown)
 
-    expectEqual(AgentEngine.identified(binaryName: "agent", help: "Grok Build TUI", path: "/Users/me/.grok/bin/agent"), .grok)
-    expectEqual(AgentEngine.identified(binaryName: "cursor-agent", help: "Cursor Agent\n  -p, --print", path: "/usr/local/bin/cursor-agent"), .cursor)
-    expectEqual(AgentEngine.identified(binaryName: "agent", help: "Grok Build TUI", path: "/opt/bin/agent"), .grok)
-    expectEqual(AgentEngine.identified(binaryName: "agent", help: "Cursor CLI --print", path: "/Users/me/.local/bin/agent"), .cursor)
-    expectEqual(AgentEngine.identified(binaryName: "kimi", help: ""), .kimi)
-    expectEqual(AgentEngine.identified(binaryName: "kimi-code", help: ""), .kimi)
-    expectEqual(AgentEngine.identified(binaryName: "codebuddy", help: ""), .codebuddy)
-    expectEqual(AgentEngine.identified(binaryName: "cbc", help: ""), .codebuddy)
-    expectEqual(AgentEngine.identified(binaryName: "qwen", help: "Qwen Code\nConnect Kimi as a provider"), .qwen)
-    expectEqual(CLICommand.posixQuote("it's"), "'it'\\''s'")
-
-    let extraRoot = try tempDir()
-    let extraHome = extraRoot.appendingPathComponent("home", isDirectory: true)
-    let grokAgentDir = extraHome.appendingPathComponent(".grok/bin", isDirectory: true)
-    try FileManager.default.createDirectory(at: grokAgentDir, withIntermediateDirectories: true)
-    _ = try plantHelpBinary(in: grokAgentDir, name: "agent", help: "Grok Build TUI\n")
-    let grokInExtra = try plantHelpBinary(
-        in: extraRoot,
-        name: "grok",
-        help: "      --prompt-file <PATH>\n  -p, --single <PROMPT>\n"
-    )
-    let opencodeBin = try plantHelpBinary(
-        in: extraRoot,
-        name: "opencode",
-        help: """
-        opencode [project]
-              --prompt
-              --auto
-        Commands:
-          run [message..]
-              --dir
-        """
-    )
-    let cursorBin = try plantHelpBinary(
-        in: extraRoot,
-        name: "cursor-agent",
-        help: "Cursor Agent\n  -p, --print\n  --force\n  --yolo\n"
-    )
-    let extra = AgentService(
-        runner: StubExecutor(sandbox: true),
-        settings: AgentSettings(),
-        fileManager: FixtureFileManager(),
-        pathEnvironment: extraRoot.path,
-        home: extraHome
-    )
-    expectEqual(extra.tuiPresence(settings: AgentSettings()).engine, .grok)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .opencode)).executable, opencodeBin)
-    expectEqual(extra.recipePresence(settings: AgentSettings(tuiEngine: .opencode)).engine, .opencode)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .cursor)).executable, cursorBin)
-    expectEqual(extra.recipePresence(settings: AgentSettings(tuiEngine: .cursor)).engine, .cursor)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .grok)).executable, grokInExtra)
-    let opencodeArgs = HeadlessCLI.arguments(
-        engine: .opencode,
-        help: "run [message..]\n--dir\n--auto",
-        request: request,
-        prompt: "hello"
-    )
-    expectEqual(opencodeArgs.first, "run")
-    expect(opencodeArgs.contains("--dir"), "opencode dir")
-    expect(opencodeArgs.contains("hello"), "opencode prompt")
-    expect(!opencodeArgs.contains("--auto"), "opencode no auto")
-    let cursorArgs = HeadlessCLI.arguments(
-        engine: .cursor,
-        help: "-p, --print\n--yolo\n--force",
-        request: request,
-        prompt: "hello"
-    )
-    expect(cursorArgs.contains("--print") || cursorArgs.contains("-p"), "cursor print")
-    expect(!cursorArgs.contains("--yolo"), "cursor no yolo")
-    expect(!cursorArgs.contains("--force"), "cursor no force")
-
-    let customBin = try plantHelpBinary(in: extraRoot, name: "my-agent", help: "just a tui\n")
-    let custom = CustomRuntime(id: "c1", title: "Mine", executable: customBin.path, kind: .tui)
-    let customSettings = AgentSettings(customRuntimes: [custom], selectedCustomID: "c1")
-    let customPresence = extra.tuiPresence(settings: customSettings)
-    expectEqual(customPresence.runtimeKey, "custom:c1")
-    expectEqual(customPresence.shortTitle, "Mine")
-    expectEqual(customPresence.executable, customBin)
-    expect(extra.installedEngines(settings: customSettings).contains { $0.runtimeKey == "custom:c1" }, "custom listed")
-
-    let kimiBin = try plantHelpBinary(in: extraRoot, name: "kimi", help: "  -p, --prompt <prompt>\n")
-    let codebuddyBin = try plantHelpBinary(in: extraRoot, name: "codebuddy", help: "  -p, --print\n  --dangerously-skip-permissions\n")
-    let qwenBin = try plantHelpBinary(in: extraRoot, name: "qwen", help: "  -p, --prompt <prompt>\n  --yolo\n")
-    expectEqual(extra.tuiPresence(settings: AgentSettings()).engine, .grok)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .kimi)).executable, kimiBin)
-    expectEqual(extra.recipePresence(settings: AgentSettings(tuiEngine: .kimi)).engine, .kimi)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .codebuddy)).executable, codebuddyBin)
-    expectEqual(extra.recipePresence(settings: AgentSettings(tuiEngine: .codebuddy)).engine, .codebuddy)
-    expectEqual(extra.tuiPresence(settings: AgentSettings(tuiEngine: .qwen)).executable, qwenBin)
-    expectEqual(extra.recipePresence(settings: AgentSettings(tuiEngine: .qwen)).engine, .qwen)
-    let kimiJob = HeadlessCLI.arguments(
-        engine: .kimi,
-        help: "  -p, --prompt <prompt>\n  --yolo\n",
-        request: request,
-        prompt: "hello"
-    )
-    expect(kimiJob.contains("--prompt") || kimiJob.contains("-p"), "kimi prompt")
-    expect(!kimiJob.contains("--yolo"), "kimi no yolo")
-    let codebuddyJob = HeadlessCLI.arguments(
-        engine: .codebuddy,
-        help: "  -p, --print\n  --dangerously-skip-permissions\n",
-        request: request,
-        prompt: "hello"
-    )
-    expect(codebuddyJob.contains("--print") || codebuddyJob.contains("-p"), "codebuddy print")
-    expect(!codebuddyJob.contains("--dangerously-skip-permissions"), "codebuddy no skip")
-    let qwenJob = HeadlessCLI.arguments(
-        engine: .qwen,
-        help: "  -p, --prompt <prompt>\n  --yolo\n",
-        request: request,
-        prompt: "hello"
-    )
-    expect(qwenJob.contains("--prompt") || qwenJob.contains("-p"), "qwen prompt")
-    expect(!qwenJob.contains("--yolo"), "qwen no yolo")
-    expectEqual(
-        HeadlessCLI.arguments(
-            presence: .custom(id: "cli", title: "LLM", path: customBin, kind: .cli, isolation: .tui),
-            help: "",
-            request: request,
-            prompt: "hello"
-        ),
-        ["hello"]
-    )
-
-    expectEqual(RuntimeCommand.parse("  "), .failure(.empty))
-    expectEqual(RuntimeCommand.parse("kimi -p hi"), .failure(.hasArguments))
-    expectEqual(RuntimeCommand.parse("  kimi  "), .success("kimi"))
-    expectEqual(
-        RuntimeCommand.resolve(
-            command: "kimi",
-            pathEnvironment: extraRoot.path,
-            home: extraHome,
-            fileManager: FixtureFileManager()
-        ),
-        kimiBin
-    )
-    expect(
-        RuntimeCommand.resolve(
-            command: "missing-runtime",
-            pathEnvironment: extraRoot.path,
-            home: extraHome,
-            fileManager: FixtureFileManager()
-        ) == nil,
-        "missing command"
-    )
+    for obsolete in ["auto","grok","cursor","opencode","kimi","codebuddy","qwen","custom"] {
+        let migrated = try JSONDecoder().decode(AgentSettings.self, from: JSONEncoder().encode(["tuiEngine":obsolete]))
+        expectEqual(migrated.tuiEngine, .unselected)
+        expectEqual(mixed.recipePresence(settings: migrated), .none)
+        expectEqual(AgentEngine.identified(binaryName: obsolete, help: "interactive --print"), nil)
+    }
+    let custom = try JSONDecoder().decode(AgentSettings.self, from: Data(#"{"tuiEngine":"codex","selectedCustomID":"old","tuiOverrides":{"other":"/tmp/exe"}}"#.utf8))
+    expectEqual(custom.tuiEngine, .unselected)
+    expect(custom.tuiOverrides.isEmpty, "retired command was preserved")
 
     func event(_ json: String) -> String? {
         CodexJSONL.event(from: Data(json.utf8))?.message
@@ -2105,14 +1917,13 @@ private func printCLIOutput() async throws {
     let warnings = try script("warning", "printf 'Usage: fixture start\\n'\nprintf 'ignoring --print' >&2\n")
     let help = HeadlessCLI.readHelp(at: warnings)
     expect(help.contains("fixture start") && !help.contains("--print"), "stderr warning advertised a disabled flag")
-    let tools = try script("sometimes", """
+    let tools = try script("claude", """
         if [ -f "$0.ready" ]; then
             sleep 9
             printf '%s\\n' '--print'
         fi
         """)
-    let fixture = CustomRuntime(id: "temporary", title: "Fixture", executable: tools.path, kind: .tui)
-    let selection = AgentSettings(customRuntimes: [fixture], selectedCustomID: fixture.id)
+    let selection = AgentSettings(tuiEngine: .claude)
     let detector = AgentService(runner: StubExecutor(), fileManager: FixtureFileManager(), pathEnvironment: root.path, home: root)
     let firstProbe = detector.probe(settings: selection)
     expect(firstProbe.tui.executable == tools && firstProbe.recipe == .none && firstProbe.helpUnavailable,
@@ -2229,19 +2040,19 @@ private func job() async throws {
     }
     expectEqual(noneEnv.0.item(id: noneEnv.3.id)?.status, .idle)
 
-    let grokEnv = try setup()
-    let grokAgent = FakeAgent(presence: .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .unknown))
-    let grokJob = JobService(shelf: grokEnv.0, agent: grokAgent, jobsRoot: grokEnv.1)
-    _ = try await grokJob.start(itemIDs: [grokEnv.3.id], recipe: .summarize)
-    expectEqual(try Data(contentsOf: grokEnv.2), Data("original-bytes".utf8))
-    expectEqual(grokEnv.0.item(id: grokEnv.3.id)?.status, .idle)
-    expectEqual(grokEnv.0.item(id: grokEnv.3.id)?.title, "source.pdf")
-    expectEqual(grokEnv.0.results().first?.title, "summary.md")
-    expectEqual(grokEnv.0.results().first?.status, .done)
-    let grokDirs = try FileManager.default.contentsOfDirectory(at: grokEnv.1, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-    let grokManifest = try JSONSerialization.jsonObject(with: Data(contentsOf: grokDirs[0].appendingPathComponent("manifest.json"))) as? [String: Any]
-    expectEqual(grokManifest?["agent"] as? String, "grok")
-    expectEqual(grokManifest?["isolation"] as? String, "unknown")
+    let claudeEnv = try setup()
+    let claudeAgent = FakeAgent(presence: .claude(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .unknown))
+    let claudeJob = JobService(shelf: claudeEnv.0, agent: claudeAgent, jobsRoot: claudeEnv.1)
+    _ = try await claudeJob.start(itemIDs: [claudeEnv.3.id], recipe: .summarize)
+    expectEqual(try Data(contentsOf: claudeEnv.2), Data("original-bytes".utf8))
+    expectEqual(claudeEnv.0.item(id: claudeEnv.3.id)?.status, .idle)
+    expectEqual(claudeEnv.0.item(id: claudeEnv.3.id)?.title, "source.pdf")
+    expectEqual(claudeEnv.0.results().first?.title, "summary.md")
+    expectEqual(claudeEnv.0.results().first?.status, .done)
+    let claudeDirs = try FileManager.default.contentsOfDirectory(at: claudeEnv.1, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+    let claudeManifest = try JSONSerialization.jsonObject(with: Data(contentsOf: claudeDirs[0].appendingPathComponent("manifest.json"))) as? [String: Any]
+    expectEqual(claudeManifest?["agent"] as? String, "claude")
+    expectEqual(claudeManifest?["isolation"] as? String, "unknown")
 
     let env = try setup()
     let agent = FakeAgent(presence: .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace))
@@ -2885,6 +2696,22 @@ private func pdfText() async throws {
     expect(PDFText.markdown(files: [("mix", mixedPages)]).contains("## 第 2 页\n\n\(marker)"), "source page number preserved")
     let emptyScan = try await PDFText.pages(url: scan)
     expect(emptyScan.isEmpty, "unexpected scan OCR")
+    guard let scannedImage = NSImage(data: pngWithText("INVOICE 7319")),
+          let rasterPage = PDFPage(image:scannedImage) else { fail("make scan"); return }
+    let imagePDF = PDFDocument()
+    imagePDF.insert(rasterPage, at: 0)
+    let withText = root.appendingPathComponent("scan-with-ink.pdf")
+    expect(imagePDF.write(to:withText), "write raster-only PDF")
+    let rasterText = try await PDFText.pages(url:withText)
+    expect(rasterText.count == 1 && rasterText[0].contains("7319") && rasterText[0].contains("本机 OCR"),
+           "raster-only PDF should be readable locally")
+    guard let scanAgain = PDFPage(image:scannedImage) else { fail("second scan"); return }
+    document.insert(scanAgain, at: 1)
+    let threePages = root.appendingPathComponent("three-pages.pdf")
+    expect(document.write(to:threePages), "write mixed PDF")
+    let combinedText = try await PDFText.pages(url:threePages)
+    expect(combinedText.count == 3 && combinedText[0].isEmpty && combinedText[1].contains("7319") &&
+           combinedText[2] == marker, "mixed OCR lost order or duplicated the text layer")
     do {
         _ = try await PDFText.pages(url: secure)
         fail("accepted encrypted PDF")
@@ -2945,14 +2772,14 @@ private func pdfText() async throws {
         parts: [ItemPart(name: "blank.pdf", url: blankCopy)],
         sourceChecksum: digest(blankOriginal)
     ))
-    _ = try await JobService(
-        shelf: blankShelf,
-        agent: FakeAgent(presence: .none),
-        jobsRoot: blankRoot.appendingPathComponent("Jobs")
-    ).start(itemIDs: [blankItem.id], recipe: .pdfText)
-    let blankBody = try String(contentsOf: blankShelf.results().first!.output!, encoding: .utf8)
-    expectEqual(blankBody, "这份 PDF 没有可选中的文字。\n")
-    expectEqual(blankShelf.results().first?.status, .done)
+    do {
+        _ = try await JobService(shelf: blankShelf, agent: FakeAgent(presence: .none),
+                                 jobsRoot: blankRoot.appendingPathComponent("Jobs"))
+            .start(itemIDs: [blankItem.id], recipe: .pdfText)
+        fail("blank PDF should not deliver a placeholder")
+    } catch PDFTextError.noText {}
+    expectEqual(blankShelf.results().first?.status, .failed)
+    expect(blankShelf.results().first?.output == nil, "blank PDF produced a bogus file")
 
     let imageRoot = try tempDir()
     let png = imageRoot.appendingPathComponent("shot.png")
@@ -3117,7 +2944,7 @@ private func hideAndDelete() async throws {
     expect(!job.deleteOwnedOutput(wrongInput), "refuse to delete a job with mismatched materials")
     expect(elsewhere.retainedDirectory(for: failure) == nil && job.retainedDirectory(for: wrongInput) == nil,
            "cannot inspect a job with invalid ownership")
-    expectEqual(job.retainedDirectory(for: failure)?.path, failedDirectory.path, "inspect an owned failure")
+    expectEqual(job.retainedDirectory(for: failure)?.resolvingSymlinksInPath().path, failedDirectory.resolvingSymlinksInPath().path, "inspect an owned failure")
     expect(FileManager.default.fileExists(atPath: failedDirectory.path), "wrong ownership preserved failed job")
     let relaunched = JobService(shelf: reopened, agent: agent, jobsRoot: jobs)
     expect(relaunched.deleteOwnedOutput(failure), "failed job delete after restart")
@@ -3245,11 +3072,11 @@ private func tui() throws {
     }
     expectEqual(shelf.item(id: item.id)?.status, .idle)
 
-    let missing = URL(fileURLWithPath: root.appendingPathComponent("no-such-grok-\(UUID().uuidString)").path)
+    let missing = URL(fileURLWithPath: root.appendingPathComponent("no-such-claude-\(UUID().uuidString)").path)
     do {
         _ = try TUIService(
             shelf: shelf,
-            agent: FakeAgent(presence: .grok(path: missing, isolation: .tui)),
+            agent: FakeAgent(presence: .claude(path: missing, isolation: .tui)),
             inboxRoot: root.appendingPathComponent("MissingTUI")
         ).send(itemIDs: [item.id], text: "hi")
         fail("missing tui binary should throw")
@@ -3278,8 +3105,7 @@ private func tui() throws {
     expect(prepared.session.arguments.contains("--disable"), "tui disable features")
     expect(prepared.session.arguments.contains("apps"), "tui no bundled apps mcp")
     expect(prepared.session.arguments.contains("hooks"), "tui no hooks feature")
-    expect(prepared.session.arguments.contains("--ask-for-approval"), "codex tui auto approve")
-    expect(prepared.session.arguments.contains("never"), "codex tui never ask")
+    expect(!prepared.session.arguments.contains("never"), "codex must not auto approve")
     expect(!prepared.session.arguments.contains("--dangerously-bypass-approvals-and-sandbox"), "tui no bypass")
     expect(prepared.session.environment.contains { $0 == "CODEX_HOME=\(prepared.isolatedHome.path)" }, "tui isolated home")
     expect(prepared.isolatedHome.lastPathComponent == "codex-home", "codex home dir")
@@ -3337,53 +3163,6 @@ private func tui() throws {
     expect(again.injection.contains("copy.pdf"), "reuse name")
     expect(again.injection.contains("第二句"), "second text")
 
-    let grokPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("GrokInbox")
-    ).send(itemIDs: [item2.id], text: "用 Grok 看")
-    expect(grokPrepared.session.arguments.contains("--cwd"), "grok cwd")
-    expect(grokPrepared.session.arguments.contains("--no-alt-screen"), "grok no alt")
-    expect(grokPrepared.session.arguments.contains("--always-approve"), "grok tui auto approve")
-    expect(!grokPrepared.session.arguments.contains("bypassPermissions"), "grok no bypass")
-    expect(grokPrepared.session.environment.contains { $0.hasPrefix("GROK_HOME=") }, "grok home")
-    expectEqual(grokPrepared.isolatedHome.lastPathComponent, "grok-home")
-    let grokConfig = try String(contentsOf: grokPrepared.isolatedHome.appendingPathComponent("config.toml"), encoding: .utf8)
-    expect(!grokConfig.contains("mcp_servers"), "grok no mcp")
-    let grokUser = root.appendingPathComponent("fake-grok", isDirectory: true)
-    try FileManager.default.createDirectory(at: grokUser, withIntermediateDirectories: true)
-    try Data("grok-login".utf8).write(to: grokUser.appendingPathComponent("auth.json"))
-    try IsolatedGrokHome.copyLogin(from: grokUser, into: grokPrepared.isolatedHome)
-    expectEqual(try String(contentsOf: grokPrepared.isolatedHome.appendingPathComponent("auth.json"), encoding: .utf8), "grok-login")
-
-    let grokSeedUser = root.appendingPathComponent("grok-user-config", isDirectory: true)
-    try FileManager.default.createDirectory(at: grokSeedUser, withIntermediateDirectories: true)
-    try Data("""
-    [ui]
-    permission_mode = "always-approve"
-    yolo = true
-
-    [privacy]
-    privacy_banner_acked = "2026-08-07T12:11:23Z"
-
-    [mcp_servers.forklight]
-    command = "/tmp/forklight"
-    """.utf8).write(to: grokSeedUser.appendingPathComponent("config.toml"))
-    let grokSeedHome = root.appendingPathComponent("grok-seed-home", isDirectory: true)
-    try IsolatedGrokHome.prepare(at: grokSeedHome, userHome: grokSeedUser)
-    let seeded = try String(contentsOf: grokSeedHome.appendingPathComponent("config.toml"), encoding: .utf8)
-    expect(seeded.contains("privacy_banner_acked = \"2026-08-07T12:11:23Z\""), "copy privacy ack")
-    expect(!seeded.contains("mcp_servers"), "seed has no mcp")
-    expect(!seeded.contains("always-approve"), "seed has no always-approve")
-    expect(!seeded.contains("yolo"), "seed has no yolo")
-    try Data("keep-me\n".utf8).write(to: grokSeedHome.appendingPathComponent("config.toml"))
-    try IsolatedGrokHome.prepare(at: grokSeedHome, userHome: grokSeedUser)
-    expectEqual(
-        try String(contentsOf: grokSeedHome.appendingPathComponent("config.toml"), encoding: .utf8),
-        "keep-me\n",
-        "second prepare does not overwrite"
-    )
-
     let claudePrepared = try TUIService(
         shelf: shelf,
         agent: FakeAgent(presence: .claude(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
@@ -3393,8 +3172,7 @@ private func tui() throws {
            !claudePrepared.session.arguments.contains("--add-dir"), "variadic extra directories captured the first terminal message")
     expect(claudePrepared.session.arguments.contains("--strict-mcp-config"), "claude strict mcp")
     expect(claudePrepared.session.arguments.contains("--setting-sources"), "claude skip user settings")
-    expect(claudePrepared.session.arguments.contains("--permission-mode"), "claude tui permission mode")
-    expect(claudePrepared.session.arguments.contains("bypassPermissions"), "claude tui auto approve")
+    expect(!claudePrepared.session.arguments.contains("bypassPermissions"), "claude normal permissions")
     expect(!claudePrepared.session.arguments.contains("--dangerously-skip-permissions"), "claude uses permission-mode not skip flag")
     expect(!claudePrepared.session.arguments.contains("--bare"), "claude keeps auth")
     expect(claudePrepared.session.environment.contains { $0.hasPrefix("CLAUDE_CONFIG_DIR=") }, "claude config dir")
@@ -3404,76 +3182,9 @@ private func tui() throws {
         agent: FakeAgent(presence: .gemini(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
         inboxRoot: root.appendingPathComponent("GeminiInbox")
     ).send(itemIDs: [item2.id], text: "用 Gemini 看")
-    expect(geminiPrepared.session.arguments.contains("--prompt"), "gemini prompt")
-    expect(geminiPrepared.session.arguments.contains("--yolo"), "gemini tui yolo")
+    expect(geminiPrepared.session.arguments.contains("--prompt-interactive"), "gemini interactive prompt")
+    expect(!geminiPrepared.session.arguments.contains("--yolo"), "gemini normal permissions")
     expect(geminiPrepared.session.environment.contains { $0.hasPrefix("GEMINI_CONFIG_DIR=") }, "gemini config dir")
-
-    let opencodePrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .opencode(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("OpenCodeInbox")
-    ).send(itemIDs: [item2.id], text: "用 OpenCode 看")
-    expect(opencodePrepared.session.arguments.contains("--prompt"), "opencode prompt")
-    expect(opencodePrepared.session.arguments.contains(opencodePrepared.cwd.path), "opencode project")
-    expect(opencodePrepared.session.arguments.contains("--auto"), "opencode tui auto")
-    expect(opencodePrepared.session.environment.contains { $0.hasPrefix("OPENCODE_CONFIG_DIR=") }, "opencode config dir")
-    expectEqual(opencodePrepared.isolatedHome.lastPathComponent, "opencode-home")
-    expect(opencodePrepared.feedOnLaunch == false, "opencode is tui")
-
-    let cursorPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .cursor(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("CursorInbox")
-    ).send(itemIDs: [item2.id], text: "用 Cursor 看")
-    expect(cursorPrepared.session.arguments.contains { $0.contains("用 Cursor 看") }, "cursor prompt")
-    expect(cursorPrepared.session.arguments.contains("--yolo"), "cursor tui yolo")
-    expect(!cursorPrepared.session.arguments.contains("--force"), "cursor tui no force")
-
-    let kimiPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .kimi(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("KimiInbox")
-    ).send(itemIDs: [item2.id], text: "用 Kimi 看")
-    expect(kimiPrepared.session.arguments.contains { $0.contains("用 Kimi 看") }, "kimi prompt")
-    expect(!kimiPrepared.session.arguments.contains("-p"), "kimi tui no -p")
-    expect(!kimiPrepared.session.arguments.contains("--prompt"), "kimi tui no --prompt")
-    expect(kimiPrepared.session.arguments.contains("--yolo"), "kimi tui yolo")
-    expect(!kimiPrepared.session.environment.contains { $0.hasPrefix("KIMI_CODE_HOME=") }, "kimi no fake home")
-
-    let codebuddyPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .codebuddy(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("CodeBuddyInbox")
-    ).send(itemIDs: [item2.id], text: "用 CodeBuddy 看")
-    expect(codebuddyPrepared.session.arguments.contains { $0.contains("用 CodeBuddy 看") }, "codebuddy prompt")
-    expect(codebuddyPrepared.session.arguments.contains("--dangerously-skip-permissions"), "codebuddy tui skip")
-
-    let qwenPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .qwen(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
-        inboxRoot: root.appendingPathComponent("QwenInbox")
-    ).send(itemIDs: [item2.id], text: "用 Qwen 看")
-    expect(qwenPrepared.session.arguments.contains("--prompt"), "qwen prompt")
-    expect(qwenPrepared.session.arguments.contains("--yolo"), "qwen tui yolo")
-    expect(!qwenPrepared.session.environment.contains { $0.hasPrefix("GEMINI_CONFIG_DIR=") }, "qwen no gemini home")
-
-    let cliPrepared = try TUIService(
-        shelf: shelf,
-        agent: FakeAgent(presence: .custom(
-            id: "cli",
-            title: "LLM",
-            path: URL(fileURLWithPath: "/usr/bin/true"),
-            kind: .cli,
-            isolation: .tui
-        )),
-        inboxRoot: root.appendingPathComponent("CLIInbox")
-    ).send(itemIDs: [item2.id], text: "译成中文")
-    expectEqual(cliPrepared.session.arguments, ["-l"])
-    expectEqual(cliPrepared.session.executable, CLICommand.shellExecutable())
-    expect(cliPrepared.feedOnLaunch, "cli feeds shell")
-    expect(cliPrepared.injection.contains("/usr/bin/true"), "cli binary")
-    expect(cliPrepared.injection.contains("译成中文"), "cli prompt")
-    expect(!cliPrepared.injection.contains(original.path), "cli no original")
 
     let originalBundle = root.appendingPathComponent("bundle", isDirectory: true)
     try FileManager.default.createDirectory(at: originalBundle, withIntermediateDirectories: true)
@@ -3488,7 +3199,7 @@ private func tui() throws {
     ))
     let folderSend = try TUIService(
         shelf: shelf,
-        agent: FakeAgent(presence: .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
+        agent: FakeAgent(presence: .claude(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
         inboxRoot: root.appendingPathComponent("TUIFolder")
     ).send(itemIDs: [folderTUI.id], text: "看这个目录")
     expectEqual(try String(contentsOf: folderSend.cwd.appendingPathComponent("bundle/a.txt"), encoding: .utf8), "inside")
@@ -3509,7 +3220,7 @@ private func tui() throws {
     ))
     let extraSend = try TUIService(
         shelf: shelf,
-        agent: FakeAgent(presence: .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
+        agent: FakeAgent(presence: .claude(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)),
         inboxRoot: root.appendingPathComponent("TUIResult")
     ).send(itemIDs: [], text: "看结果", extraFiles: [extra])
     expectEqual(try String(contentsOf: extraSend.cwd.appendingPathComponent("from-result.md"), encoding: .utf8), "result-body")
@@ -4344,62 +4055,6 @@ private func captureFrontPageIntoShelf() async throws -> Bool {
         fputs("live capture: \(error)\n", stdout)
         return false
     }
-}
-
-private func liveGrok() async throws {
-    let home = FileManager.default.homeDirectoryForCurrentUser
-    let pathEnv = ProcessInfo.processInfo.environment["PATH"] ?? ""
-    var settings = AgentSettings()
-    settings.tuiEngine = .grok
-    let agent = AgentService(runner: StubExecutor(), settings: settings, pathEnvironment: pathEnv, home: home)
-    let presence = agent.tuiPresence(settings: settings)
-    guard case .grok(let path, _) = presence else {
-        fputs("live Grok: skipped (not installed)\n", stdout)
-        return
-    }
-    fputs("live Grok: \(path.path)\n", stdout)
-    fflush(stdout)
-
-    let root = try tempDir()
-    let original = root.appendingPathComponent("note.md")
-    let body = "渠道折扣收到 9%。这是给 DropAgent 验收用的短材料。"
-    try Data(body.utf8).write(to: original)
-    let before = digest(original)
-
-    let shelf = ShelfStore(fileURL: root.appendingPathComponent("shelf.json"))
-    let ingest = IngestService(
-        shelf: shelf,
-        inboxRoot: root.appendingPathComponent("Inbox"),
-        capture: CaptureService(browser: FailBrowser(), fetcher: FailFetch(), snapshot: FailSnap())
-    )
-    let admitted = ingest.admit(urls: [original])
-    expect(admitted.failures.isEmpty, "live grok admit")
-    guard let item = admitted.admitted.first else {
-        fail("live grok admit produced no item")
-        return
-    }
-    expectEqual(item.status, .idle)
-
-    let prepared = try TUIService(
-        shelf: shelf,
-        agent: agent,
-        inboxRoot: root.appendingPathComponent("TUIInbox")
-    ).send(itemIDs: [item.id], text: "读一下这份材料")
-
-    expectEqual(digest(original), before, "grok original hash")
-    expectEqual(try String(contentsOf: original, encoding: .utf8), body)
-    expectEqual(shelf.item(id: item.id)?.status, .sent)
-    expectEqual(prepared.session.executable, path)
-    expect(prepared.session.arguments.contains("--cwd"), "grok cwd")
-    expect(prepared.session.arguments.contains("--no-alt-screen"), "grok no alt")
-    expect(prepared.session.arguments.contains("--always-approve"), "grok tui auto approve")
-    expect(prepared.session.environment.contains { $0.hasPrefix("GROK_HOME=") }, "grok home")
-    expect(!prepared.injection.contains(original.path), "grok prompt original path")
-    expect(prepared.injection.contains("note.md"), "grok relative")
-    expectEqual(try String(contentsOf: prepared.cwd.appendingPathComponent("note.md"), encoding: .utf8), body)
-    expect(try prepared.cwd.appendingPathComponent("note.md").resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true, "grok symlink")
-    fputs("live Grok send: cwd=\(prepared.cwd.path)\n", stdout)
-    fflush(stdout)
 }
 
 await DropAgentCheck.main()

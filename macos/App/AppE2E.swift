@@ -44,7 +44,42 @@ enum AppE2E {
         }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
+            // Launch Services may apply LSUIElement during launch after the
+            // early policy request. Lock down diagnostics before creating UI.
+            if DropAgentPaths.offscreen {
+                NSApp.setActivationPolicy(.prohibited)
+                StabilityE2E.assertOffscreen()
+            }
             try? FileManager.default.createDirectory(at: uiOut, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("--model-only") {
+                Task { @MainActor in
+                    do {
+                        try await ModelE2E.run()
+                        // The last WebKit callback can precede the process
+                        // role settling. Monitor actual activation throughout
+                        // teardown and require a stable prohibited role.
+                        if DropAgentPaths.offscreen {
+                            var stable = 0
+                            for _ in 0..<20 {
+                                try await Task.sleep(for:.milliseconds(50))
+                                guard !NSApp.isActive, !NSApp.windows.contains(where: \.isVisible) else {
+                                    fail("model diagnostic activated during WebKit teardown")
+                                }
+                                stable = NSApp.activationPolicy() == .prohibited ? stable + 1 : 0
+                                if stable == 3 { break }
+                            }
+                            guard stable == 3 else { fail("WebKit teardown did not restore background policy") }
+                            StabilityE2E.assertOffscreen()
+                        }
+                        print("Model E2E passed")
+                        NSApp.terminate(nil)
+                    } catch {
+                        fputs("Model E2E failed: \(error.localizedDescription)\n", stderr)
+                        exit(1)
+                    }
+                }
+                return
+            }
             if CommandLine.arguments.contains("--stability-only") || CommandLine.arguments.contains("--interruption-fixture") {
                 Task { @MainActor in
                     await StabilityE2E.run()
@@ -117,7 +152,22 @@ enum AppE2E {
                 await WorkbenchE2E.run(session: session, window: window, host: hosting)
                 return
             }
-            session.setTUIPreference(.grok)
+            // Keep desktop diagnostics independent of installed agents and their sign-in state.
+            let fixture = DropAgentPaths.root.appendingPathComponent("codex")
+            do {
+                let body = """
+                #!/bin/sh
+                case "$*" in
+                  *--help*|-h) printf 'Codex fixture\\n  exec  Run non-interactively\\n  --sandbox\\n'; exit 0 ;;
+                esac
+                printf 'ready\\n'
+                while IFS= read -r line; do printf 'received\\n'; done
+                """
+                try Data(body.utf8).write(to: fixture, options: .withoutOverwriting)
+                try FileManager.default.setAttributes([.posixPermissions:0o700], ofItemAtPath:fixture.path)
+            } catch { fail("cannot create isolated terminal fixture") }
+            session.settings.executableOverride = fixture.path
+            session.setTUIPreference(.codex)
             await settle()
             await verifyOnboarding()
             session.setLanguage(.zh)
@@ -190,8 +240,10 @@ enum AppE2E {
             await verifyCopyFilesToShelf()
             verifyPolishPaths()
             await verifyCaptureLoop()
-            guard session.presence.engine == .grok else {
-                fail("no Grok")
+            session.refreshPresence(force: true)
+            await settle()
+            guard session.presence.engine == .codex, session.presence.executable?.path == fixture.path else {
+                fail("missing isolated terminal fixture")
             }
             let pdf = sourcePDF()
             let before = hash(pdf)
@@ -229,8 +281,8 @@ enum AppE2E {
             guard session.tuiProcessRunning else {
                 fail("tui process not running")
             }
-            guard session.tuiTitle == "Grok" else {
-                fail("tui is \(session.tuiTitle), not Grok")
+            guard session.tuiTitle == "Codex" else {
+                fail("tui is \(session.tuiTitle), not Codex")
             }
             guard let cwd = session.tuiSessionDirectory else {
                 fail("tui session missing")
@@ -266,7 +318,7 @@ enum AppE2E {
                 guard landed.lastPathComponent == pdf.lastPathComponent else {
                     fail("landed \(landed.lastPathComponent)")
                 }
-                fputs("e2e: ok hash=\(before) landed=\(landed.path) tui=\(cwd.path) engine=Grok\n", stdout)
+                fputs("e2e: ok hash=\(before) landed=\(landed.path) tui=\(cwd.path) engine=Codex\n", stdout)
                 fflush(stdout)
                 session.resetTUISession()
                 guard FileManager.default.fileExists(atPath: DropAgentPaths.openedFile.path) == false else {
@@ -403,7 +455,7 @@ enum AppE2E {
 
         private func verifyIsolationFact() {
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .unknown)
+            session.recipePresence = .codex(path: path, isolation: .unknown)
             let unknown = session.recipeIsolationFact
             guard unknown.contains("未确认工作区限制") else {
                 fail("unknown isolation fact \(unknown)")
@@ -411,7 +463,7 @@ enum AppE2E {
             guard unknown.contains("Safe Copy") == false else {
                 fail("unknown isolation claimed Safe Copy")
             }
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             let workspace = session.recipeIsolationFact
             guard workspace.contains("Workspace Sandbox") else {
                 fail("workspace isolation fact \(workspace)")
@@ -533,7 +585,7 @@ enum AppE2E {
             try? Data("# facts\n".utf8).write(to: note)
             session.admit(urls: [note])
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .unknown)
+            session.recipePresence = .codex(path: path, isolation: .unknown)
             session.chooseRecipe(.summarize)
             guard session.recipeWriteFact == "未确认仅任务目录" else {
                 fail("unknown write fact \(session.recipeWriteFact)")
@@ -542,7 +594,7 @@ enum AppE2E {
                 fail("unknown network fact \(session.recipeNetworkFact)")
             }
             session.cancelConfirm()
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             session.chooseRecipe(.summarize)
             guard session.recipeWriteFact == "仅任务目录" else {
                 fail("workspace write fact \(session.recipeWriteFact)")
@@ -570,14 +622,14 @@ enum AppE2E {
             let empty = HotKeyCopy.workIdleHint(
                 hasAgent: true,
                 hasRecipe: true,
-                tuiTitle: "Grok",
+                tuiTitle: "Codex",
                 captureOK: true,
                 hasItems: false
             )
             guard empty.contains("加入材料") else {
                 fail("empty work hint \(empty)")
             }
-            guard empty.contains("发给 Grok") else {
+            guard empty.contains("发给 Codex") else {
                 fail("empty work hint missing send \(empty)")
             }
             guard empty.contains("点列表") == false else {
@@ -586,7 +638,7 @@ enum AppE2E {
             let listed = HotKeyCopy.workIdleHint(
                 hasAgent: true,
                 hasRecipe: true,
-                tuiTitle: "Grok",
+                tuiTitle: "Codex",
                 captureOK: true,
                 hasItems: true
             )
@@ -598,7 +650,7 @@ enum AppE2E {
         private func verifyRecipeChooserHint() {
             try? DropAgentPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             let zip = DropAgentPaths.inbox.appendingPathComponent("archive.zip")
             try? Data("PK".utf8).write(to: zip)
             session.admit(urls: [zip])
@@ -630,7 +682,7 @@ enum AppE2E {
         private func verifyImageRecipeGates() {
             try? DropAgentPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             let png = DropAgentPaths.inbox.appendingPathComponent("shot.png")
             try? tinyPNG().write(to: png)
             session.admit(urls: [png])
@@ -650,7 +702,7 @@ enum AppE2E {
             guard session.canRunRecipe(.summarize) == false else {
                 fail("summarize without agent")
             }
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             guard session.recipeFitsSelection(.translate) == false else {
                 fail("image translate enabled")
             }
@@ -669,7 +721,7 @@ enum AppE2E {
         private func verifyPdfRecipeGates() {
             try? DropAgentPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             let pdf = DropAgentPaths.inbox.appendingPathComponent("gate.pdf")
             try? pdfWithText("gate").write(to: pdf)
             session.admit(urls: [pdf])
@@ -698,8 +750,8 @@ enum AppE2E {
         private func verifyActionBar() async {
             try? DropAgentPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.presence = .grok(path: path, isolation: .workspace)
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.presence = .codex(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             let pdf = DropAgentPaths.inbox.appendingPathComponent("报价.pdf")
             try? pdfWithText("pay").write(to: pdf)
             session.admit(urls: [pdf])
@@ -814,7 +866,7 @@ enum AppE2E {
             }
             session.refresh()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             guard session.isFailedOutputTakeaway == false else {
                 fail("no-output failure marked takeaway")
             }
@@ -854,7 +906,7 @@ enum AppE2E {
             }
             session.refresh()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             guard session.isFailedOutputTakeaway else {
                 fail("failed output not takeaway")
             }
@@ -986,10 +1038,15 @@ enum AppE2E {
             guard session.composerPlaceholder == "未发现终端 Agent" else {
                 fail("placeholder \(session.composerPlaceholder)")
             }
+            guard session.settingsOpen, session.settingsSection == .machine,
+                  session.pendingTUI == nil, !session.tuiProcessRunning, session.selectedItems.map(\.id) == [item.id]
+            else { fail("wheel must prepare materials and offer AI setup without sending") }
+            session.settingsOpen = false
+            session.otherOpen = false
+            session.sendToTUI(itemIDs: [item.id])
             guard session.errorText == "未发现终端 Agent。文件已留在架子上。" else {
                 fail("no-tui error \(session.errorText ?? "nil")")
             }
-            session.sendToTUI(itemIDs: [item.id])
             await settle()
             guard session.items.first(where: { $0.id == item.id })?.status == .idle else {
                 fail("send without TUI mutated")
@@ -997,7 +1054,7 @@ enum AppE2E {
             snapshot("e2e-no-tui")
 
             session.dismissError()
-            session.presence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
+            session.presence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
             session.recipePresence = .none
             await settle()
             guard session.canSendToTUI else {
@@ -1009,8 +1066,8 @@ enum AppE2E {
             guard session.recipeChooserHint.contains("没有无界面执行入口") else {
                 fail("tui-only hint \(session.recipeChooserHint)")
             }
-            guard session.recipeChooserHint.contains("Grok") else {
-                fail("tui-only hint missing Grok \(session.recipeChooserHint)")
+            guard session.recipeChooserHint.contains("Codex") else {
+                fail("tui-only hint missing Codex \(session.recipeChooserHint)")
             }
             session.chooseRecipe(.summarize)
             await session.confirmRun()
@@ -1021,14 +1078,14 @@ enum AppE2E {
             guard session.items.contains(where: { $0.title == "summary.md" }) == false else {
                 fail("stub job ran without job gate")
             }
-            guard session.errorText == "Grok 没有无界面执行入口。终端仍可发送给 Grok。" else {
+            guard session.errorText == "Codex 没有无界面执行入口。终端仍可发送给 Codex。" else {
                 fail("tui-only confirm \(session.errorText ?? "nil")")
             }
             snapshot("e2e-tui-only")
             session.cancelConfirm()
             session.dismissError()
             session.presence = .none
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             await settle()
             guard session.hasRecipe == false else {
                 fail("recipe on without chip")
@@ -1051,7 +1108,7 @@ enum AppE2E {
             session.admit(urls: [pdf])
             await settle()
             let path = URL(fileURLWithPath: "/usr/bin/true")
-            session.recipePresence = .grok(path: path, isolation: .workspace)
+            session.recipePresence = .codex(path: path, isolation: .workspace)
             session.chooseRecipe(.summarize)
             await session.confirmRun()
             await settle()
@@ -1111,7 +1168,7 @@ enum AppE2E {
             let before = hash(pdf)
             session.admit(urls: [pdf])
             await settle()
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             session.chooseRecipe(.extract)
             await session.confirmRun()
             await settle()
@@ -1277,7 +1334,7 @@ enum AppE2E {
             let beforeB = hash(second)
             session.admit(urls: [first])
             await settle()
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             guard session.recipeFitsSelection(.brief) == false else {
                 fail("brief accepted one item")
             }
@@ -2180,7 +2237,7 @@ enum AppE2E {
             guard settingsShows("Drop onto the open panel") else {
                 fail("settings guide body not english \(settingsTree())")
             }
-            guard settingsShows("Copying local files also adds them as materials") else {
+            guard settingsShows("Automatic file staging is off") && settingsShows("Clipboard history has a separate switch") else {
                 fail("settings english copy-files guide \(settingsTree())")
             }
             let paste = session.prefs.pasteHotKey
@@ -2191,7 +2248,7 @@ enum AppE2E {
             await settle()
             guard session.prefs.pasteHotKey == alternate,
                   settingsShows("Clipboard monitoring is paused"),
-                  !settingsShows("Copying local files also adds them as materials"),
+                  settingsShows("Automatic file staging is off") && !session.prefs.stageCopiedFiles,
                   settingsShows("Press \(alternate.label) to paste the current clipboard"),
                   !settingsShows("Press \(paste.label) to paste the current clipboard")
             else { fail("paused clipboard guide or changed key \(settingsTree())") }
@@ -2199,7 +2256,7 @@ enum AppE2E {
             session.setClipboardObservation(true)
             if !watching { session.clipWatchTask?.cancel(); session.clipWatchTask = nil }
             await settle()
-            guard settingsShows("Copying local files also adds them as materials"),
+            guard settingsShows("Automatic file staging is off") && settingsShows("Clipboard history has a separate switch"),
                   settingsShows("Press \(paste.label) to paste the current clipboard"),
                   !settingsShows("Clipboard monitoring is paused") else { fail("restoring clipboard guide") }
             guard settingsShows("Actions use job copies"),
@@ -2229,7 +2286,7 @@ enum AppE2E {
             guard settingsShows("轮盘") else {
                 fail("settings guide body not chinese \(settingsTree())")
             }
-            guard settingsShows("复制本地文件会直接加入材料") else {
+            guard settingsShows("未开启自动暂存复制的文件") && settingsShows("剪贴板历史可独立开关") else {
                 fail("settings chinese copy-files guide \(settingsTree())")
             }
             guard settingsShows("动作使用任务副本"),

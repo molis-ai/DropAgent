@@ -1,9 +1,11 @@
 import Foundation
 import PDFKit
+import AppKit
 
 public enum PDFTextError: Error, Equatable, Sendable {
     case unreadable
     case locked
+    case noText
 }
 
 public enum PDFText: Sendable {
@@ -59,7 +61,19 @@ public enum PDFText: Sendable {
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
             guard let page = document.page(at: index) else { throw PDFTextError.unreadable }
-            pages.append((page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+            let text = (page.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { pages.append(text); continue }
+            let recognized: String = try autoreleasepool {
+                let bounds = page.bounds(for: .mediaBox)
+                guard bounds.width > 0, bounds.height > 0 else { throw PDFTextError.unreadable }
+                let scale = min(3, 2200 / max(bounds.width, bounds.height))
+                let image = page.thumbnail(of: NSSize(width: bounds.width * scale, height: bounds.height * scale), for: .mediaBox)
+                guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw PDFTextError.unreadable }
+                return try ImageText.recognize(pixels, languages: ImageText.languages(choiceID: "auto"))
+                    .map(\.text).joined(separator: "\n")
+            }
+            try Task.checkCancellation()
+            pages.append(recognized.isEmpty ? "" : "（本机 OCR）\n" + recognized)
         }
         return pages.allSatisfy(\.isEmpty) ? [] : pages
     }

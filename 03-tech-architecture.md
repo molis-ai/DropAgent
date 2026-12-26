@@ -9,7 +9,7 @@
 
 ## 1. 要做成什么样
 
-Mac 菜单栏小工具。上面是文件架，下面是结果区；点「其他」才出对话区。东西先进来，可以先放着；要么用当前芯片对应的 CLI 在副本里跑 Recipe，要么把材料和一句话打进当前所选 TUI。结果在工具里能看，再拖走或复制。原件不被覆盖。
+Mac 菜单栏文件架。App 装配本地、Molis Prologue 自带密钥和三家外部终端路径。具体边界与恢复策略见[对外可用版需求书](specs/prologue-byok/spec.md)。
 
 两套代码、同一套边界：
 
@@ -36,7 +36,7 @@ macos/
     DropAgentJob/          副本任务：Jobs/<id>、Recipe、Hash、事件日志。
     DropAgentAgent/        探测本机 Agent、隔离档位文案。不跑 UI、不持有架子。
     DropAgentTUI/          把材料和用户那句话送进对应 TUI 会话。不解析屏幕。
-    DropAgentPasteboard/   拖出 / 复制：按条目组装系统剪贴板。另管最近 10 条剪贴板历史（落盘、不去架子）。别处复制的本地文件由 App 盯板后走 Ingest，不进这段历史。
+    DropAgentPasteboard/   拖出 / 复制：按条目组装系统剪贴板。另管最近 10 条剪贴板历史（落盘、不去架子）。启用自动暂存后，复制的本地文件由 App走 Ingest，不进这段历史。
     DropAgentCapture/      读前台浏览器 URL+标题，或按已有 URL 抓正文 md、截图。被 Ingest 调用。
 ```
 
@@ -71,23 +71,17 @@ A. 进货
      → Shelf.add(item)（链接先 stub 再 patch）
      → 面板刷新
 
-B. 副本 Recipe
-   选 Recipe → 确认
-     → Job.start(itemIDs, recipe)
-     → 复制到 Jobs/<id>/{input,work}
-     → CLI Recipe：Agent.run(workdir: work/, isolation)
-       文字提取：图片用 Vision；PDF 用 PDFKit 抽 work/ 里的内嵌文字
-     → 写 output/ → Hash 校验原件
-     → Shelf.patch(id, .done, output)
-     → 面板切到「结果」
+B. 副本任务
+   选择动作 → 确认 → Job.start → 只读 input/ 与输入映射
+     → BYOK 由 ModelMaterial 准备正文和获准的图片，ModelExecution 调用 Prologue
+     → 外部 CLI 处理 work/ 内的副本
+     → 本机文字提取使用 PDFKit + Vision
+   校验内容 → 写 output/ → 核对可访问原件 → Shelf 登记结果
 
-C. 发给 TUI
-   发送 / 轮盘「发给」
-     → TUI.send(itemIDs, text)
-     → Agent.ensureSession()（没有就拉起）
-     → 把副本路径和文本打进会话
-     → Shelf.patch(id, .sent)
-     → 面板切到「终端」
+C. 发送对话
+   轮盘「准备对话」或选择附件 → 用户发送
+     → BYOK 由 AppSession 核对目标、附件与上下文，确认后交给 Prologue，回答可另存
+     → 三家 CLI 由 TUIService 投递终端副本与问题，标记已发给终端
 
 D. 拿走
    拖出行 / 复制
@@ -97,7 +91,7 @@ D. 拿走
 
 禁止：
 
-- Ingest 直接调 Job 或 TUI（「放下就跑」不是默认；轮盘「发给」由 App 判给 C，不是 Ingest 自己跑。拖进面板走 A）。
+- Ingest 直接启动动作、模型或终端。外发必须经 App 确认。
 - Job 写原路径；Pasteboard 改 Item 状态为删除（第一版是复制）。
 - TUI 去 OCR 终端画面。
 - Shelf 自己访问磁盘上的原件路径去做 Hash（Hash 只在 Job 里）。
@@ -139,7 +133,7 @@ D. 拿走
 
 Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做多设备同步（第一版）。
 
-剪贴板历史存 `Clipboard/history.json` 与图片 blob。最多 10 条。不是架子 Item，进货仍走 Ingest。别处复制的本地文件直接 `Ingest.admit(urls:)`，不写进这段历史。
+剪贴板历史存 `Clipboard/history.json` 与图片 blob。最多 10 条。不是架子 Item，进货仍走 Ingest。启用自动暂存后，复制的本地文件调用 `Ingest.admit(urls:)`，不写进这段历史。
 
 ---
 
@@ -175,28 +169,29 @@ Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做
 | 落点 | 调用 |
 |------|------|
 | 菜单栏图标 | `Ingest.admit` → 只进架子（http(s) 随后抓页） |
-| 鼠标旁拖放轮盘 | 同上 |
+| 鼠标旁拖放轮盘 | 加入材料，或入架后准备对话、打开动作确认。准备对话时只提供链接 |
 | 面板文件行 | 同上 |
-| 对话区 | `Ingest.admit(..., capturePages: false)` 得到 Item，立刻 `TUI.send`（框里有字带上） |
+| 对话区 | 与面板其他位置相同，拖入只加入材料 |
 | 粘贴快捷键（默认 ⌘V） | `Ingest.admitClipboard`；http(s) 随后 `captureDroppedPages` |
-| 别处复制的本地文件 | 盯系统剪贴板 → `ClipboardStaging.filesToAdmit` → `Ingest.admit(urls:)`；本 App 复制的 Inbox / Jobs 文件只记历史 |
+| 别处复制的本地文件 | 单独开启自动暂存后，`ClipboardStaging.filesToAdmit` → `Ingest.admit(urls:)` |
 | 抓页快捷键 | `Ingest.admitCurrentPage` |
 | 加入选中文件快捷键 | `FrontAdmit.collect` → `Ingest.admit(urls:)` |
 
-没有 Agent 时：对话区落点仍 `admit` 进架子，并提示不能发送；不假装跑成功。
+未配置 AI 时，保留材料并提供模型和 CLI 设置入口。
 
 ---
 
 ## 7. Agent 与安全
 
-探测顺序：`PATH` 与常见安装路径上的预置二进制 → 用户在设置里指定或添加的 Runtime。TUI 与 Recipe 都跟芯片，默认 `auto`（Grok → Claude → Gemini → OpenCode → Cursor CLI → Codex → Kimi Code → CodeBuddy → Qwen Code）。文件名 `agent` 用 `--help` 区分 Grok 与 Cursor CLI，不要把 `~/.grok/bin/agent` 认成 Cursor。Recipe 只使用该 CLI `--help` 能证明的无界面 / 可收口入口；没有入口就禁用动作，不许解析 TUI、不许模拟按键。自定义纯 CLI 发送走面板里的默认 shell 命令，不打开 Terminal.app。
+只探测 codex、claude、gemini。未选择时不启动。App 通过 `ModelExecution` 将 Prologue 调用注入 Job。WebKit 容器加载本地固定 SDK，Swift 限定网络、凭据和已选图片，模型路径不进入 PTY。
 
 | 路径 | 对外文案 | 实现要点 |
 |------|---------|----------|
-| Recipe | Workspace（该 CLI 官方工作区限制，探测到才这么写） | 芯片对应 CLI 的官方无界面入口，cwd=`work/`，不加载用户全局 MCP/Hooks |
-| 文字提取 | 本机识别 / 抽字，不发送 | 图片：Vision 写 `ocr.md`。PDF：PDFKit 写 `pdf.md`。都不调 CLI |
-| 发给 TUI | 「在终端执行，不是副本沙箱」 | 把**副本**路径和文本送进所选 TUI（Grok / Claude / Gemini / OpenCode / Cursor CLI / Codex / Kimi Code / CodeBuddy / Qwen Code）；自定义纯 CLI 则在默认 shell 里发出译好的命令。仍不把原件路径塞进会话；隔离 home，不加载用户 MCP/Hooks |
-| 无 TUI | 未发现终端 Agent | 禁止 send；CLI Recipe 禁止 Job.start；文字提取仍可跑 |
+| BYOK 动作与对话 | 发送给用户确认的模型服务 | Swift 处理副本和存储，Prologue 处理模型协议、会话、事件和用量，不授予工具和目录访问权 |
+| 外部 CLI 动作 | Workspace（该 CLI 官方工作区限制，探测到才这么写） | 芯片对应 CLI 的官方无界面入口，cwd=`work/`，不加载用户全局 MCP/Hooks |
+| 文字提取 | 本机识别 / 抽字，不发送 | 图片：Vision 写 `ocr.md`。PDF：PDFKit 读文字层，Vision 识别扫描页，写 `pdf.md`。都不调 CLI |
+| 发给终端 | 在终端执行 | Codex、Claude Code、Gemini CLI 接收副本，保留各自审批提示 |
+| 无终端 | 可独立运行 | 本机文字提取和 BYOK 动作、对话均不依赖终端 |
 | 芯片 CLI 无执行入口 | 说明该 CLI 没有无界面执行入口 | CLI Recipe 禁止 Job.start；有 TUI 时仍可发送；文字提取仍可跑 |
 
 Recipe 跑完：对 `sourceURL` 若是本地文件，再读一遍 Hash，必须与 admit 时一致。

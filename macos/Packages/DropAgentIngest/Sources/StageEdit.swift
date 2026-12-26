@@ -1,5 +1,6 @@
 import DropAgentShelf
 import Foundation
+import Darwin
 
 public enum StageEditError: Error, Equatable, Sendable {
     case notOwned
@@ -36,11 +37,32 @@ public enum StageEdit {
     }
 
     public static func read(_ url: URL) -> String {
-        if let draft = buffer.queue.sync(execute: { buffer.pending[url]?.text }) { return draft }
-        return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        buffer.queue.sync {
+            if let draft = buffer.pending[url] { return draft.text }
+            buffer.opened[url] = identity(url)
+            return (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        }
     }
 
     public static func write(_ text: String, to url: URL, inboxRoot: URL, jobsRoot: URL) throws {
+        try save(text, to: url, inboxRoot: inboxRoot, jobsRoot: jobsRoot, expected: identity(url))
+    }
+
+    private struct Version: Equatable, Sendable {
+        let device: dev_t
+        let inode: ino_t
+        let modified: Int
+        let nanos: Int
+    }
+
+    // URL.resourceValues can be cached across a move. Inspect the live directory entry.
+    private static func identity(_ url: URL) -> Version? {
+        var st = stat()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink == 1 else { return nil }
+        return Version(device: st.st_dev, inode: st.st_ino, modified: st.st_mtimespec.tv_sec, nanos: st.st_mtimespec.tv_nsec)
+    }
+
+    private static func save(_ text: String, to url: URL, inboxRoot: URL, jobsRoot: URL, expected: Version?) throws {
         guard isOwned(url, inboxRoot: inboxRoot, jobsRoot: jobsRoot) else {
             throw StageEditError.notOwned
         }
@@ -49,16 +71,26 @@ public enum StageEdit {
             throw StageEditError.notOwned
         }
         guard isListedText(url) else { throw StageEditError.notText }
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .linkCountKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, values.linkCount == 1 else {
-            throw StageEditError.notText
+        guard let old = identity(url), expected == nil || expected == old else { throw StageEditError.notOwned }
+        let temp = parent.appendingPathComponent(".edit-" + UUID().uuidString)
+        try Data(text.utf8).write(to: temp, options: .withoutOverwriting)
+        var clean = true
+        defer { if clean { try? FileManager.default.removeItem(at: temp) } }
+        // Unlike rename, SWAP cannot recreate a missing destination.
+        guard identity(url) == old, renameatx_np(AT_FDCWD, temp.path, AT_FDCWD, url.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw StageEditError.notOwned
         }
-        try text.write(to: url, atomically: true, encoding: .utf8)
+        if identity(temp) != old {
+            clean = false
+            _ = renameatx_np(AT_FDCWD, temp.path, AT_FDCWD, url.path, UInt32(RENAME_SWAP))
+            throw StageEditError.notOwned
+        }
     }
 
     public static func schedule(_ text: String, to url: URL, inboxRoot: URL, jobsRoot: URL) {
         buffer.queue.async {
-            buffer.pending[url] = Pending(url: url, text: text, inboxRoot: inboxRoot, jobsRoot: jobsRoot)
+            let expected = buffer.pending[url]?.expected ?? buffer.opened[url] ?? identity(url)
+            buffer.pending[url] = Pending(url: url, text: text, inboxRoot: inboxRoot, jobsRoot: jobsRoot, expected: expected)
             buffer.work?.cancel()
             let work = DispatchWorkItem {
                 writePending()
@@ -137,7 +169,8 @@ public enum StageEdit {
         guard !buffer.pending.isEmpty else { return }
         for pending in buffer.pending.values {
             do {
-                try write(pending.text, to: pending.url, inboxRoot: pending.inboxRoot, jobsRoot: pending.jobsRoot)
+                try save(pending.text, to: pending.url, inboxRoot: pending.inboxRoot, jobsRoot: pending.jobsRoot, expected: pending.expected)
+                buffer.opened[pending.url] = identity(pending.url)
                 buffer.pending[pending.url] = nil
             } catch {
                 // Keep this draft even if the user switches editors before retrying.
@@ -152,10 +185,12 @@ public enum StageEdit {
         var text: String
         var inboxRoot: URL
         var jobsRoot: URL
+        let expected: Version?
     }
 
     private final class Buffer: @unchecked Sendable {
         let queue = DispatchQueue(label: "local.dropagent.stage-edit")
+        var opened: [URL: Version] = [:]
         var pending: [URL: Pending] = [:]
         var onState: (@Sendable (Bool) -> Void)?
         var work: DispatchWorkItem?

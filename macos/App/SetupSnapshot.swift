@@ -84,24 +84,24 @@ enum SetupCopy {
         )
     }
 
-    static var agentSection: String { Copy.t("终端", "Terminal") }
+    static var agentSection: String { Copy.t("AI 来源", "AI source") }
 
     static var finderSection: String { Copy.t("从 Finder 加入", "Finder") }
 
-    static var agentTitle: String { Copy.t("终端 Agent", "Terminal agent") }
+    static var agentTitle: String { Copy.t("模型或终端", "Model or CLI") }
 
     static func agentReady(_ name: String) -> String {
-        Copy.t("已发现 \(name)", "Found \(name)")
+        Copy.t("已选中 \(name)", "Selected \(name)")
     }
 
     static var agentMissing: String {
         Copy.t(
-            "未检测到本机 Agent。添加文件和文字提取仍可使用。",
-            "No local agent found. Adding files and text extraction are still available."
+            "配置自己的模型，或选择已安装的 CLI。文字提取可直接使用。",
+            "Add your own model or select an installed CLI. Text extraction works on this Mac."
         )
     }
 
-    static var installAgent: String { Copy.t("如何安装", "How to install") }
+    static var installAgent: String { Copy.t("配置 AI", "Configure AI") }
 
     static var toggleTitle: String {
         Copy.t("打开面板 \(HotKeyCenter.shared.toggleChord.label)", "Open panel \(HotKeyCenter.shared.toggleChord.label)")

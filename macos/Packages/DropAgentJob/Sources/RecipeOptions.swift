@@ -136,7 +136,7 @@ extension RecipeCatalog {
         """
     }
 
-    private static func instruction(for id: RecipeID, choiceID: String) -> String {
+    static func instruction(for id: RecipeID, choiceID: String) -> String {
         switch id {
         case .summarize:
             switch choiceID {
@@ -163,7 +163,7 @@ extension RecipeCatalog {
         case .imageText:
             return "用本机识别图片中的文字，不要调用终端 Agent，不要补写图里没有的内容。"
         case .pdfText:
-            return "抽出 PDF 里已经嵌着的文字，不要调用终端 Agent，不要做扫描件 OCR。"
+            return "逐页提取 PDF 文字，缺少文字层时在本机识别扫描页。"
         case .translate:
             let target: String
             switch choiceID {
@@ -176,9 +176,9 @@ extension RecipeCatalog {
         case .redact:
             switch choiceID {
             case "contact":
-                return "把电话、邮箱、地址等联系方式替换为 [REDACTED]，写成 Markdown。"
+                return "只将电话、邮箱、地址等联系方式替换为 [REDACTED]。保留姓名、金额、日期和其他原文，保持 Markdown 格式。"
             case "ids":
-                return "把金额、证件号、账号等替换为 [REDACTED]，写成 Markdown。"
+                return "仅将金额（含货币单位）、证件号、银行及支付账号替换为 [REDACTED]。联系电话属于联系方式，必须逐字保留。保留原文姓名、日期、批次和其他信息，保持 Markdown 格式。"
             default:
                 return "把姓名、电话、邮箱、密钥、金额等敏感信息替换为 [REDACTED]，写成 Markdown。"
             }

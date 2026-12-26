@@ -7,7 +7,7 @@ enum DropAgentMain {
     static func main() {
         if CommandLine.arguments.contains("--background") {
             let args = Set(CommandLine.arguments)
-            let modes: Set<String> = ["--ui-only", "--workbench-only", "--wheel-only", "--live-runtime", "--stability-only", "--interruption-fixture"]
+            let modes: Set<String> = ["--model-only", "--ui-only", "--workbench-only", "--wheel-only", "--live-runtime", "--stability-only", "--interruption-fixture"]
             let forbidden: Set<String> = ["--panel-only", "--capture", "--workbench-review"]
             guard (args.contains("--preview") || (args.contains("--e2e") && !modes.isDisjoint(with: args))),
                   args.isDisjoint(with: forbidden) else {

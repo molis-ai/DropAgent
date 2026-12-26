@@ -1,14 +1,24 @@
 import SwiftUI
+import DropAgentAgent
 
 struct SettingsRuntime: View {
     @ObservedObject var session: AppSession
-    @State private var commandDraft = ""
-    @State private var commandError: String?
+
+    private func capability(_ engine: AgentEngine, found: Bool) -> String {
+        if !found { return Copy.t("未找到", "Not found") }
+        guard session.settings.tuiEngine.engine == engine else { return Copy.t("尚未验证", "Unchecked") }
+        if session.probingRuntime { return Copy.t("正在检查…", "Checking…") }
+        if session.helpUnavailable { return Copy.t("检测失败", "Check failed") }
+        if session.cliLoginNeeded == engine { return Copy.t("需要登录，请登录后重新检测", "Sign in, then check again") }
+        return session.hasRecipe ? Copy.t("有动作入口 · 登录待确认", "Actions detected · Check sign-in")
+                                 : Copy.t("仅终端", "Terminal only")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            Divider()
             HStack {
-                SettingsForm.sectionTitle(Copy.t("执行器", "Runtime"))
+                SettingsForm.sectionTitle(Copy.t("外部 CLI", "External CLI"))
                 Spacer()
                 if session.probingRuntime { ProgressView().controlSize(.small) }
                 Button(Copy.t("重新检测", "Check again")) {
@@ -32,84 +42,25 @@ struct SettingsRuntime: View {
                     .font(.system(size: 12))
                     .foregroundStyle(session.helpUnavailable ? Palette.warning : Palette.muted)
             }
-            Text(Copy.t(
-                "有画面的进内嵌终端。纯 CLI 会在默认 shell 里发出一条普通命令。",
-                "TUI tools open in the panel terminal. Plain CLIs are sent as a normal shell command."
-            ))
-            .font(.system(size: 11))
-            .foregroundStyle(Palette.faint)
-            ForEach(session.settings.customRuntimes) { custom in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(custom.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.text)
-                    Text(custom.executable)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Palette.muted)
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-                    HStack(spacing: 8) {
-                        Button(action: { session.setCustomRuntimeKind(custom.id, kind: .tui) }) {
-                            Text("TUI")
-                        }
-                        .buttonStyle(QuietButtonStyle(selected: custom.kind == .tui, expand: true))
-                        Button(action: { session.setCustomRuntimeKind(custom.id, kind: .cli) }) {
-                            Text("CLI")
-                        }
-                        .buttonStyle(QuietButtonStyle(selected: custom.kind == .cli, expand: true))
-                        Button(action: { session.removeCustomRuntime(custom.id) }) {
-                            Text(Copy.t("删除", "Remove"))
-                        }
-                        .buttonStyle(QuietButtonStyle(danger: true, expand: true))
+            ForEach(AgentEngine.allCases) { engine in
+                let found = session.installedEngines.contains { $0.engine == engine }
+                HStack {
+                    Text(engine.shortTitle)
+                    Text(capability(engine, found:found))
+                        .font(.caption).foregroundStyle(Palette.muted).lineLimit(2)
+                    Spacer()
+                    if found {
+                        Button(session.settings.tuiEngine.engine == engine ? Copy.t("已选择", "Selected") : Copy.t("使用", "Use")) {
+                            if let choice = TUIEnginePreference(rawValue: engine.rawValue) { session.setTUIPreference(choice) }
+                        }.disabled(session.machineBusy || session.tuiProcessRunning)
+                    } else {
+                        Button(Copy.t("安装说明", "Install guide")) { session.openTUIInstall(engine) }
                     }
-                    .frame(height: 30)
-                    .disabled(session.tuiProcessRunning)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Palette.panel2.opacity(0.65))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Palette.line))
             }
-            HStack(spacing: 8) {
-                TextField(
-                    Copy.t("命令名或路径，例如 kimi", "Command name or path, e.g. kimi"),
-                    text: $commandDraft
-                )
-                .textFieldStyle(.plain)
-                .font(.system(size: 12, design: .monospaced))
-                .padding(.horizontal, 8)
-                .frame(height: 28)
-                .background(Palette.panel)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .onSubmit { addCommand() }
-                .accessibilityIdentifier("settings-runtime-command")
-                Button(action: addCommand) {
-                    Text(Copy.t("添加", "Add"))
-                }
-                .buttonStyle(QuietButtonStyle())
-                .accessibilityIdentifier("settings-add-runtime-command")
-            }
-            .disabled(session.tuiProcessRunning)
-            if let commandError {
-                Text(commandError)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.warning)
-            }
-            Button(action: { session.pickTUIExecutable() }) {
-                Text(Copy.t("选择可执行文件…", "Choose executable…"))
-            }
-            .buttonStyle(QuietButtonStyle(expand: true))
-            .accessibilityIdentifier("settings-add-runtime")
-            .disabled(session.tuiProcessRunning)
-        }
-    }
-
-    private func addCommand() {
-        let text = commandDraft
-        Task {
-            commandError = await session.addRuntimeCommand(text)
-            if commandError == nil && text == commandDraft { commandDraft = "" }
+            Text(Copy.t("检测到工具后仍需在各自终端确认登录。", "Sign-in is checked separately in each terminal."))
+                .font(.caption).foregroundStyle(Palette.muted)
+            Button(Copy.t("定位 codex、claude 或 gemini…", "Locate codex, claude or gemini…")) { session.pickTUIExecutable() }
         }
     }
 }

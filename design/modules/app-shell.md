@@ -39,7 +39,7 @@
 - 面板挂在当前桌面打开：用 `moveToActiveSpace`，不粘所有 Space，也不钉在第一次出现的桌面。切走后窗口留在原桌面；新桌面再打开会把窗口挂过来。
 - 窗口返回焦点时只恢复层级和透明度。屏幕变化或唤醒只调整仍在展示的窗口，避免主动弹出。快捷键录制离开设置页、失焦、收起、Esc 或睡眠即取消。未修改的删除键同时认 ⌫ 和 ⌦，不接受组合键或长按连删。
 - 工作台底部的执行与返回、保存与取消保持可见，参数和说明可滚动。未填写的自定义动作在当前表单提示第一处缺项。
-- 第一次打开显示空架子与欢迎区，直接通过示例 PDF 进入本机提取流程；授权在按需设置里。设置导航是权限与连接、快捷动作、快捷键、使用指南、Agent 与存储、外观。示例生成属于 App；仍走 Ingest → Job → Pasteboard，不新增业务调用链。
+- 第一次打开显示空架子与欢迎区，直接通过示例 PDF 进入本机提取流程；授权在按需设置里。设置导航是权限与连接、快捷动作、快捷键、使用指南、AI 与存储、外观。示例生成属于 App；仍走 Ingest → Job → Pasteboard，不新增业务调用链。
 - 内容台使用原生 PDFKit；可编文字在预览顶栏用带纸面细边的「编辑副本」文字按钮进入。确认与运行保留预览，结果与剪贴板聚焦时禁用材料动作。错误恢复入口仍可见。
 - 内嵌 PTY 在对话区里，不开独立桌面窗口。
 - 评审用场景按钮只存在于 HTML 原型，正式 App **不带**。
@@ -58,7 +58,9 @@
 |------|----|
 | `AppSession+Admit.swift` | A 进货 |
 | `AppSession+Job.swift` | B 副本 Recipe |
-| `AppSession+TUI.swift` | C 发给 TUI |
+| `AppSession+Models.swift`、`ModelConversation.swift` | 模型连接、单次授权、加密对话、恢复交付 |
+| `PrologueBridge.swift`、`ModelTransport.swift`、`ModelImageGrants.swift` | 本地 WebKit、模型 HTTPS 请求和限时图片引用 |
+| `AppSession+TUI.swift` | 用户明确选择三家 CLI 时使用 PTY |
 | `AppSession+Export.swift` | D 拿走 |
 | `AppSession+Shelf.swift` | 选中、隐藏、删除（挂在架子上，不是第五条链） |
 | `AppSession+Capture.swift` | A：抓页 |
