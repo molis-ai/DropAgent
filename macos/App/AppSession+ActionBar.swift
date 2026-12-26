@@ -52,7 +52,7 @@ extension AppSession {
             return canRunRecipe(recipe)
         case .shortcut(let id):
             guard slotFitsSelection(.shortcut(id)) else { return false }
-            return hasRecipe
+            return !modelBusy && (hasRecipe || needsAISetup)
         }
     }
 
@@ -93,6 +93,7 @@ extension AppSession {
         paneFocus = .input
         dismissFirstActionHint()
         let skipped = prepareConfirmation(action.storedRecipe, kinds: action.kindSet)
+        if needsAISetup { configureAI() }
         if skipped > 0 {
             errorText = Copy.t(
                 "有 \(skipped) 项不能用「\(action.name)」",

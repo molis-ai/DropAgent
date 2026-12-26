@@ -50,17 +50,21 @@ extension AppDelegate {
         menu.autoenablesItems = false
         menu.addItem(
             withTitle: session.hasAgent
-                ? Copy.t("\(session.tuiTitle) 已连接", "\(session.tuiTitle) connected")
-                : Copy.t("未发现终端 Agent", "No terminal agent found"),
+                ? Copy.t("\(session.tuiTitle) 已选中", "\(session.tuiTitle) selected")
+                : Copy.t("未选择 AI 来源", "No AI source selected"),
             action: nil,
             keyEquivalent: ""
         )
-        let tuiMenu = NSMenu(title: Copy.t("终端", "Terminal"))
-        let autoItem = tuiMenu.addItem(withTitle: Copy.t("自动", "Auto"), action: #selector(selectTUIAuto), keyEquivalent: "")
-        autoItem.target = self
-        autoItem.state = session.settings.tuiEngine == .auto ? .on : .off
-        tuiMenu.addItem(.separator())
-        for engine in AgentEngine.tuiCases + AgentEngine.cliCases {
+        let tuiMenu = NSMenu(title: Copy.t("AI 来源", "AI source"))
+        for model in session.models {
+            let item = tuiMenu.addItem(withTitle:model.displayName + " · " + model.host,
+                                       action:#selector(selectModelSource(_:)),keyEquivalent:"")
+            item.target = self
+            item.representedObject = model.id.uuidString
+            item.state = session.currentModel?.id == model.id ? .on : .off
+        }
+        if !session.models.isEmpty { tuiMenu.addItem(.separator()) }
+        for engine in AgentEngine.allCases {
             let found = session.installedEngines.contains { $0.engine == engine }
             let title = found
                 ? engine.shortTitle
@@ -68,27 +72,13 @@ extension AppDelegate {
             let item = tuiMenu.addItem(withTitle: title, action: #selector(selectTUIEngine(_:)), keyEquivalent: "")
             item.representedObject = engine.rawValue
             item.target = self
-            let selected = session.settings.selectedCustomID == nil
-                && (session.settings.tuiEngine.engine == engine
-                    || (session.settings.tuiEngine == .auto && session.presence.engine == engine))
+            let selected = session.settings.tuiEngine.engine == engine
             item.state = selected ? .on : .off
         }
-        if session.settings.customRuntimes.isEmpty == false {
-            tuiMenu.addItem(.separator())
-            for custom in session.settings.customRuntimes {
-                let found = session.installedEngines.contains { $0.runtimeKey == "custom:\(custom.id)" }
-                let kind = custom.kind == .cli ? "CLI" : "TUI"
-                let title = found ? "\(custom.title) · \(kind)" : Copy.t("\(custom.title)（未安装）", "\(custom.title) (not installed)")
-                let item = tuiMenu.addItem(withTitle: title, action: #selector(selectCustomRuntime(_:)), keyEquivalent: "")
-                item.representedObject = custom.id
-                item.target = self
-                item.state = session.settings.selectedCustomID == custom.id ? .on : .off
-            }
-        }
-        let tuiItem = menu.addItem(withTitle: Copy.t("选择终端…", "Choose terminal…"), action: nil, keyEquivalent: "")
+        let tuiItem = menu.addItem(withTitle: Copy.t("选择 AI 来源…", "Choose AI source…"), action: nil, keyEquivalent: "")
         menu.setSubmenu(tuiMenu, for: tuiItem)
         menu.addItem(withTitle: Copy.t("指定可执行文件…", "Choose executable…"), action: #selector(pickTUIExecutable), keyEquivalent: "")
-        for engine in AgentEngine.tuiCases {
+        for engine in AgentEngine.allCases {
             let item = menu.addItem(
                 withTitle: Copy.t("如何安装 \(engine.shortTitle)", "How to install \(engine.shortTitle)"),
                 action: #selector(openEngineInstall(_:)),
@@ -111,6 +101,12 @@ extension AppDelegate {
         statusItem?.menu = nil
     }
 
+    @objc func selectModelSource(_ sender:NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let model = session.models.first(where: { $0.id.uuidString == raw }) else { return }
+        session.chooseModel(model)
+    }
+
     @objc func pickTUIExecutable() { session.pickTUIExecutable() }
     @objc func openEngineInstall(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
@@ -118,16 +114,11 @@ extension AppDelegate {
         else { return }
         session.openTUIInstall(engine)
     }
-    @objc func selectTUIAuto() { session.setTUIPreference(.auto) }
     @objc func selectTUIEngine(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let preference = TUIEnginePreference(rawValue: raw)
         else { return }
         session.setTUIPreference(preference)
-    }
-    @objc func selectCustomRuntime(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        session.setCustomRuntime(id)
     }
     @objc func capturePage() {
         Task { @MainActor [weak self] in

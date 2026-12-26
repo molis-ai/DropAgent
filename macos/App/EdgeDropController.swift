@@ -215,7 +215,7 @@ final class EdgeDropController {
             return
         }
         if catcherArmed, let center, case .slice(let index) = EdgePlacement.band(mouse: mouse, center: center) {
-            let slices = WheelLayout.slices(hasAgent: session.hasAgent, hasRecipe: session.hasRecipe)
+            let slices = session.wheelSlices
             if slices.indices.contains(index), slices[index].enabled {
                 let live = ClipboardPayload.from(pasteboard: session.dragBoard)
                 let payload = WheelRelease.admitPayload(live: live, snapshot: snapshot)
@@ -291,7 +291,7 @@ final class EdgeDropController {
             didAdmit = false
         }
         catcherArmed = true
-        let slices = WheelLayout.slices(hasAgent: session.hasAgent, hasRecipe: session.hasRecipe)
+        let slices = session.wheelSlices
         edgeView?.apply(slices: slices, hot: hot)
         window.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 8)
         let frame = EdgePlacement.windowFrame(center: center)

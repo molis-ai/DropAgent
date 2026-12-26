@@ -62,7 +62,7 @@ public struct JobService: Sendable {
               let inputs = manifest["items"] as? [[String: Any]],
               inputs.count == record.sourceItemIDs.count,
               inputs.compactMap({ $0["id"] as? String }) == record.sourceItemIDs.map(\.rawValue) else { throw CocoaError(.fileReadCorruptFile) }
-        return jobDir
+        return jobDir.resolvingSymlinksInPath().standardizedFileURL
     }
 
     public func start(
@@ -70,7 +70,8 @@ public struct JobService: Sendable {
         recipe: RecipeID,
         optionID: String? = nil,
         custom: CustomJobSpec? = nil,
-        expectedRuntime: AgentPresence? = nil
+        expectedRuntime: AgentPresence? = nil,
+        model: ModelExecution? = nil
     ) async throws -> JobID {
         guard !itemIDs.isEmpty else { throw JobError.emptySelection }
         if recipe == .shortcut, custom == nil { throw JobError.notStartable }
@@ -80,14 +81,15 @@ public struct JobService: Sendable {
         let spec = RecipeCatalog.spec(recipe)
         let requiresAgent = custom != nil || spec.requiresAgent
         let extraction = recipe == .extract ? optionID : nil
-        let presence: AgentPresence = requiresAgent ? agent.discover(settings: agent.settings) : .none
+        let byok = requiresAgent ? model : nil
+        let presence: AgentPresence = requiresAgent && byok == nil ? agent.discover(settings: agent.settings) : .none
         if control.isCancelled || Task.isCancelled { throw AgentError.cancelled }
         let accepted = custom?.acceptedKinds ?? spec.acceptedKinds
         let outputName = custom?.outputFileName ?? spec.outputFileName
         let displayTitle = custom?.title ?? spec.fullTitle
         guard Set(itemIDs).count == itemIDs.count, outputName == (outputName as NSString).lastPathComponent,
               !["", ".", ".."].contains(outputName) else { throw JobError.notStartable }
-        if requiresAgent {
+        if requiresAgent && byok == nil {
             guard presence.executable != nil else { throw JobError.noAgent }
             if let expectedRuntime, expectedRuntime != presence { throw AgentError.runtimeChanged }
         }
@@ -111,13 +113,13 @@ public struct JobService: Sendable {
         let work = dir.appendingPathComponent("work", isDirectory: true)
         let output = dir.appendingPathComponent("output", isDirectory: true)
         let outputFile = output.appendingPathComponent(outputName)
-        let shown = requiresAgent ? Self.shown(for: presence.isolation) : .safeCopy
+        let shown: IsolationShown = byok != nil ? .safeCopy : requiresAgent ? Self.shown(for: presence.isolation) : .safeCopy
         do {
             let recovery = ResultRecord(
                 sourceItemIDs: items.map(\.id), recipe: displayTitle,
                 title: ResultRecord.uniqueTitle(outputName, among: shelf.results().map(\.title)),
                 kind: spec.outputKind, jobDirectory: dir, isolationShown: shown, status: .failed,
-                failureReason: "上次处理已中断，请重新选择动作。"
+                failureReason: byok != nil ? "上次请求结果未知，可能已计费。未自动重发。" : "上次处理已中断，请重新选择动作。"
             )
             try shelf.beginJob(items, recipe: displayTitle, isolation: shown, ifInterrupted: recovery)
         } catch {
@@ -134,7 +136,7 @@ public struct JobService: Sendable {
                 dir: dir,
                 jobID: jobID,
                 recipe: recipe,
-                agent: localAgentName(recipe, presence: presence),
+                agent: byok.map { "Molis Prologue · " + $0.name } ?? localAgentName(recipe, presence: presence),
                 isolation: requiresAgent ? presence.isolation : .none,
                 outputName: outputName,
                 items: items
@@ -143,7 +145,9 @@ public struct JobService: Sendable {
             try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
+            var sources: [ModelMaterial.Source] = []
             for item in items {
+                let start = relativeNames.count
                 for part in item.parts {
                     if control.isCancelled || Task.isCancelled { throw AgentError.cancelled }
                     guard part.name == (part.name as NSString).lastPathComponent, !["", ".", ".."].contains(part.name) else {
@@ -152,24 +156,49 @@ public struct JobService: Sendable {
                     let destInput = JobWorkspace.uniqueURL(in: input, preferredName: part.name, reserving: outputName)
                     let destWork = work.appendingPathComponent(destInput.lastPathComponent)
                     try JobWorkspace.copyRegular(from: part.url, to: destInput)
-                    try FileManager.default.copyItem(at: destInput, to: destWork)
-                    relativeNames.append(destWork.lastPathComponent)
+                    if byok == nil { try FileManager.default.copyItem(at: destInput, to: destWork) }
+                    relativeNames.append(destInput.lastPathComponent)
                 }
+                sources.append(.init(id: item.id, title: item.title, kind: item.kind, names: Array(relativeNames[start...]), originalNames: item.parts.map(\.name)))
             }
+            try JSONEncoder().encode(sources).write(to: dir.appendingPathComponent("inputs.json"), options: .withoutOverwriting)
             try JobWorkspace.freezeReadOnly(at: input)
-            try JobWorkspace.appendEvent(dir: dir, message: "复制到 input/ 与 work/")
+            try JobWorkspace.appendEvent(dir: dir, message: byok == nil ? "复制到 input/ 与 work/" : "已冻结 input/ 的任务副本")
             prepared = true
             let runningIDs = Set(itemIDs)
             if control.isCancelled || Task.isCancelled {
                 throw AgentError.cancelled
             }
+            var modelUsage: ModelUsage?
             var lastMessage = ""
-            if requiresAgent {
+            if let byok {
+                let frozen = sources.compactMap { $0.item(in: input) }
+                guard frozen.count == items.count, let attempt = UUID(uuidString: jobID.rawValue) else { throw JobError.missingItem }
+                shelf.reportProgress("正在准备发送的材料", for: runningIDs)
+                let (messages, images) = try await ModelMaterial.messages(recipe, option: optionID, custom: custom, items: frozen, includeImages: byok.sendImages)
+                guard !control.isCancelled, !Task.isCancelled else { throw AgentError.cancelled }
+                let choice = RecipeCatalog.resolvedChoiceID(recipe, optionID: optionID)
+                let request: [String:String] = ["connection":byok.connection.uuidString, "revision":byok.revision.uuidString,
+                    "attempt":jobID.rawValue,"action":recipe.rawValue, "option":choice,"images":String(images.count),
+                    "output":outputName,"materials":itemIDs.map(\.rawValue).joined(separator:",")]
+                try JSONEncoder().encode(request).write(to: dir.appendingPathComponent("request.json"), options:.withoutOverwriting)
+                shelf.reportProgress("正在等待模型回复", for: runningIDs)
+                let response = try await byok.execute(messages, recipe == .extract ? choice : nil, attempt, images)
+                guard !control.isCancelled, !Task.isCancelled else { throw AgentError.cancelled }
+                modelUsage = .init(input:response.input,output:response.output,total:response.total)
+                let saved = CompletedModelJob(request:request,reply:response)
+                try await byok.persistReply(attempt,try JSONEncoder().encode(saved))
+                guard !control.isCancelled, !Task.isCancelled else { throw AgentError.cancelled }
+                let receipt = ["attempt":jobID.rawValue,"run":response.run ?? "","session":response.session ?? "",
+                               "input":response.input.map(String.init) ?? "unknown", "output":response.output.map(String.init) ?? "unknown"]
+                try JSONEncoder().encode(receipt).write(to: dir.appendingPathComponent("receipt.json"), options:.atomic)
+                try Self.deliver(response.text, at: outputFile, extraction: recipe == .extract ? choice : nil)
+            } else if requiresAgent {
                 let promptFile = dir.appendingPathComponent("prompt.txt")
                 let listed = AgentMaterialName.list(relativeNames)
                 // Print-only commands have no interactive write approval. Ask
                 // for the body and let the app deliver it without changing permissions.
-                let directReply = presence.engine == .grok || presence.engine == .claude || presence.engine == .codebuddy
+                let directReply = presence.engine == .claude || presence.engine == .gemini
                 let body: String
                 if let custom {
                     body = RecipeCatalog.fileGuardrail(outputFileName: outputName, directReply: directReply) + "\n" + custom.prompt + "\n"
@@ -217,7 +246,7 @@ public struct JobService: Sendable {
                     throw JobError.notStartable
                 }
             }
-            if requiresAgent {
+            if requiresAgent && byok == nil {
                 try RecipeOutput.collect(
                     into: outputFile, work: work, lastMessage: lastMessage,
                     inputNames: relativeNames, input: input, extraction: extraction
@@ -235,6 +264,7 @@ public struct JobService: Sendable {
                     output: outputFile,
                     isolationShown: shown,
                     status: mismatch ? .failed : .done,
+                    modelUsage: modelUsage,
                     failureReason: mismatch ? "原件中途变了，结果按副本做的" : nil
                 )
             )
@@ -242,13 +272,14 @@ public struct JobService: Sendable {
             let cancelled = control.isCancelled || error as? AgentError == .cancelled || error is CancellationError
             if created && (!prepared || cancelled) { JobWorkspace.forceRemove(dir) }
             if cancelled {
+                if let byok, let attempt = UUID(uuidString:jobID.rawValue) { await byok.discard(attempt) }
                 shelf.finishJob(items, result: nil)
                 throw AgentError.cancelled
             }
-            let reason = Self.failureCopy(error, lastEvent: items.first.flatMap { shelf.item(id: $0.id)?.event } ?? "")
+            let reason = (error as? LocalizedError)?.errorDescription ?? Self.failureCopy(error, lastEvent: items.first.flatMap { shelf.item(id: $0.id)?.event } ?? "")
             // An agent may exit unsuccessfully after writing a genuine file in
             // work/. Keep that file accessible with the failure, never its log.
-            if prepared, requiresAgent, !RecipeOutput.hasDeliverable(outputFile, extraction: extraction) {
+            if prepared, requiresAgent, byok == nil, !RecipeOutput.hasDeliverable(outputFile, extraction: extraction) {
                 try? RecipeOutput.collect(into: outputFile, work: work, lastMessage: "",
                                           inputNames: relativeNames, input: input, extraction: extraction)
             }
@@ -270,6 +301,89 @@ public struct JobService: Sendable {
         }
 
         return jobID
+    }
+
+    private struct CompletedModelJob: Codable {
+        let request: [String:String]
+        let reply: ModelReply
+    }
+
+    /// Only an authenticated local receipt can authorize a repair. This path has
+    /// no executor and cannot dispatch a model request, even on a failed retry.
+    public func restoreDelivery(_ record: ResultRecord, authenticatedReceipt: Data) throws {
+        guard control.begin() else { throw JobError.notStartable }
+        defer { control.end() }
+        let saved = try JSONDecoder().decode(CompletedModelJob.self,from:authenticatedReceipt)
+        guard record.output == nil, record.status == .failed, shelf.result(id:record.id) == record,
+              let dir = try ownedDirectory(for:record), saved.request["attempt"] == dir.lastPathComponent,
+              let name = saved.request["output"], name == (name as NSString).lastPathComponent,
+              !["",".",".."].contains(name), saved.reply.error == nil,
+              saved.request["materials"] == record.sourceItemIDs.map(\.rawValue).joined(separator:",")
+        else { throw JobError.notStartable }
+        let requestFile = dir.appendingPathComponent("request.json")
+        let folder = dir.appendingPathComponent("output",isDirectory:true)
+        let file = folder.appendingPathComponent(name)
+        let extraction = saved.request["action"] == RecipeID.extract.rawValue ? saved.request["option"] : nil
+        guard try requestFile.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink == false,
+              try JSONDecoder().decode([String:String].self,from:Data(contentsOf:requestFile)) == saved.request,
+              try folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink == false,
+              let object = try JSONSerialization.jsonObject(with:Data(contentsOf:dir.appendingPathComponent("manifest.json"))) as? [String:Any],
+              object["output"] as? String == name, object["recipe"] as? String == saved.request["action"],
+              let expected = RecipeOutput.validBody(saved.reply.text,named:name,extraction:extraction)
+        else { throw JobError.missingOutput }
+        if FileManager.default.fileExists(atPath:file.path) {
+            guard RecipeOutput.hasDeliverable(file, extraction:extraction),
+                  try Data(contentsOf:file) == Data(expected.utf8) else { throw JobError.missingOutput }
+        } else {
+            try Self.deliver(saved.reply.text,at:file,extraction:extraction)
+        }
+        shelf.patchResult(id:record.id) {
+            $0.output = file
+            $0.jobDirectory = nil
+            $0.status = .done
+            $0.modelUsage = .init(input:saved.reply.input,output:saved.reply.output,total:saved.reply.total)
+            $0.failureReason = nil
+        }
+    }
+
+    public func inputSnapshots(for record: ResultRecord) -> [Item] {
+        guard let dir = try? ownedDirectory(for: record),
+              let bytes = try? Data(contentsOf: dir.appendingPathComponent("inputs.json")),
+              let sources = try? JSONDecoder().decode([ModelMaterial.Source].self, from: bytes),
+              sources.map(\.id) == record.sourceItemIDs else { return [] }
+        let root = dir.appendingPathComponent("input")
+        guard (try? root.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink) == false else { return [] }
+        let items = sources.compactMap { $0.item(in: root) }
+        return items.count == sources.count ? items : []
+    }
+
+    private static func deliver(_ text: String, at file: URL, extraction: String?) throws {
+        guard let value = RecipeOutput.validBody(text, named: file.lastPathComponent, extraction: extraction)
+        else { throw extraction == nil ? JobError.missingOutput : JobError.invalidJSON }
+        let scratch = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        try Data(value.utf8).write(to: scratch, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try FileManager.default.moveItem(at: scratch, to: file)
+        guard RecipeOutput.hasDeliverable(file, extraction: extraction) else { throw JobError.missingOutput }
+    }
+
+    public func saveReply(_ text: String, title: String = "reply.md") throws -> ResultRecord {
+        guard title == (title as NSString).lastPathComponent, title.hasSuffix(".md") else { throw JobError.notStartable }
+        let id = JobID()
+        let root = jobsRoot.appendingPathComponent(id.rawValue, isDirectory: true)
+        let file = root.appendingPathComponent("output", isDirectory: true).appendingPathComponent(title)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do {
+            try JobWorkspace.writeManifest(dir: root, jobID: id, recipe: .shortcut, agent: "Molis Prologue",
+                                           isolation: .none, outputName: title, items: [])
+            try Self.deliver(text, at: file, extraction: nil)
+            return shelf.addResult(ResultRecord(sourceItemIDs: [], recipe:"保存回答",
+                title:ResultRecord.uniqueTitle(title, among:shelf.results().map(\.title)), kind:.markdown,
+                output:file, isolationShown:.safeCopy, status:.done))
+        } catch {
+            JobWorkspace.forceRemove(root)
+            throw error
+        }
     }
 
     public func job(id: JobID) -> JobRecord? {
@@ -354,6 +468,7 @@ public struct JobService: Sendable {
             try JobWorkspace.appendEvent(dir: dir, message: event)
             shelf.reportProgress(event, for: runningIDs)
             let pages = try await PDFText.pages(url: work.appendingPathComponent(name))
+            guard !pages.isEmpty else { throw PDFTextError.noText }
             files.append((name, pages))
         }
         if control.isCancelled || Task.isCancelled { throw AgentError.cancelled }
@@ -406,6 +521,8 @@ private extension JobService {
             return "打不开这张图"
         case PDFTextError.unreadable:
             return "打不开这份 PDF"
+        case PDFTextError.noText:
+            return "PDF 没有可读取的文字，本机识别也未找到正文。"
         case PDFTextError.locked:
             return "这份 PDF 有密码，抽不出文字"
         default:

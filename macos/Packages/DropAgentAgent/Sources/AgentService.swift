@@ -77,23 +77,8 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
     }
 
     private func selectedRuntime(settings merged: AgentSettings, installed: [AgentPresence]) -> AgentPresence {
-        if let id = merged.selectedCustomID {
-            return installed.first { $0.runtimeKey == "custom:\(id)" } ?? .none
-        }
-        if let wanted = merged.tuiEngine.engine {
-            return installed.first { $0.engine == wanted } ?? .none
-        }
-        for engine in AgentEngine.tuiCases {
-            if let found = installed.first(where: { $0.engine == engine }) {
-                return found
-            }
-        }
-        for engine in AgentEngine.cliCases {
-            if let found = installed.first(where: { $0.engine == engine }) {
-                return found
-            }
-        }
-        return installed.first { $0.engine == nil } ?? .none
+        guard merged.connectionID == nil, let wanted = merged.tuiEngine.engine else { return .none }
+        return installed.first { $0.engine == wanted } ?? .none
     }
 
     public func installedEngines(settings: AgentSettings) -> [AgentPresence] {
@@ -104,19 +89,6 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
             if item.executable != nil {
                 found.append(item)
             }
-        }
-        for custom in merged.customRuntimes {
-            let path = URL(fileURLWithPath: custom.executable)
-            guard fileManager.isExecutableFile(atPath: path.path) else { continue }
-            found.append(
-                .custom(
-                    id: custom.id,
-                    title: custom.title,
-                    path: path,
-                    kind: custom.kind,
-                    isolation: .tui
-                )
-            )
         }
         return found
     }
@@ -199,11 +171,6 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
                 urls.append(directory.appendingPathComponent(binary))
             }
         }
-        if engine == .cursor {
-            for directory in directories where directory.path.contains(".grok") == false {
-                urls.append(directory.appendingPathComponent("agent"))
-            }
-        }
         var seen = Set<String>()
         return urls.filter { seen.insert($0.path).inserted }
     }
@@ -213,24 +180,10 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
             URL(fileURLWithPath: String($0), isDirectory: true)
         }
         directories.append(contentsOf: [
-            home.appendingPathComponent(".grok/bin", isDirectory: true),
             home.appendingPathComponent(".local/bin", isDirectory: true),
-            home.appendingPathComponent(".opencode/bin", isDirectory: true),
-            home.appendingPathComponent(".cursor/bin", isDirectory: true),
-            home.appendingPathComponent(".kimi-code/bin", isDirectory: true),
-            home.appendingPathComponent(".codebuddy/bin", isDirectory: true),
-            home.appendingPathComponent(".qwen/bin", isDirectory: true),
             home.appendingPathComponent("bin", isDirectory: true),
             URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
             URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
-            URL(
-                fileURLWithPath: "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin",
-                isDirectory: true
-            ),
-            home.appendingPathComponent(
-                "Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin",
-                isDirectory: true
-            ),
         ])
         var seen = Set<String>()
         return directories.filter { seen.insert($0.path).inserted }
@@ -242,8 +195,7 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
             merged.executableOverride = override
         }
         merged.tuiEngine = settings.tuiEngine
-        merged.selectedCustomID = settings.selectedCustomID
-        merged.customRuntimes = settings.customRuntimes
+        merged.connectionID = settings.connectionID
         if settings.tuiOverrides.isEmpty == false {
             merged.tuiOverrides = settings.tuiOverrides
         }
@@ -264,14 +216,7 @@ public final class AgentService: AgentRunning, @unchecked Sendable {
         )
         guard let path = candidates.first(where: { url in
             guard fileManager.isExecutableFile(atPath: url.path), !url.hasDirectoryPath else { return false }
-            if engine == .cursor, url.lastPathComponent == "agent" {
-                return AgentEngine.identified(
-                    binaryName: url.lastPathComponent,
-                    help: helpText(at: url),
-                    path: url.path
-                ) == .cursor
-            }
-            return true
+            return url.lastPathComponent == engine.binaryName
         }) else {
             return .none
         }

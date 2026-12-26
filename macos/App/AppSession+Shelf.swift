@@ -228,8 +228,15 @@ extension AppSession {
 
     func deleteResult(_ id: ResultID) {
         guard flushStageEdit() else { return }
-        if let record = shelf.result(id: id), !job.deleteOwnedOutput(record) {
+        guard let record = shelf.result(id:id) else { return }
+        let directory = record.jobDirectory ?? record.output?.deletingLastPathComponent().deletingLastPathComponent()
+        if !job.deleteOwnedOutput(record) {
             errorText = Copy.t("无法删除结果。请检查工作区和目录权限，或仅从列表隐藏。", "Could not delete this result. Check the workspace and permissions, or hide it from the list.")
+            return
+        }
+        if let directory, let attempt = UUID(uuidString:directory.lastPathComponent),
+           !Self.discardModelJob(attempt) {
+            errorText = Copy.t("文件已删除，执行记录暂时无法清除。", "The file was deleted but the run history could not be cleared.")
             return
         }
         hideResult(id)

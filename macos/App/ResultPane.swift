@@ -21,6 +21,11 @@ struct ResultPane: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if session.savedReply(for:record) != nil {
+                    Button(Copy.t("从本机回答恢复文件（不再请求模型）", "Restore file from local reply without resending")) {
+                        Task { await session.restoreResult(record) }
+                    }.disabled(session.machineBusy)
+                }
                 HStack(spacing: 10) {
                     Button { session.reselectResultSources(record) } label: {
                         Label(Copy.t("返回材料重试", "Back to materials"), systemImage: "arrow.uturn.backward")

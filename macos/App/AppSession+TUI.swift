@@ -6,6 +6,7 @@ import Foundation
 
 extension AppSession {
     func sendToTUI(itemIDs: [ItemID]? = nil) {
+        if currentModel != nil { requestChatSend(); return }
         guard flushStageEdit(), !preparingTUI, pendingTUI == nil else { return }
         guard hasAgent else {
             errorText = Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
@@ -134,21 +135,13 @@ extension AppSession {
     }
 
     func openTUIInstall(_ engine: AgentEngine?) {
-        let target = engine ?? presence.engine ?? installedEngines.first?.engine ?? .grok
+        let target = engine ?? presence.engine ?? installedEngines.first?.engine ?? .codex
         NSWorkspace.shared.open(target.installURL)
     }
 
     var terminalNotice: String {
-        if presence.engine == nil {
-            return Copy.t("自定义终端可按本机用户权限读写和联网，批准方式由命令决定。",
-                          "This custom command can access local files and the network. It controls approvals.")
-        }
-        if presence.engine == .codex {
-            return Copy.t("Codex 终端不请求逐次批准。发送的是副本，读写与联网取决于终端限制。",
-                          "Codex won’t prompt for approval. Copies are sent. Terminal limits govern file and network access.")
-        }
-        return Copy.t("\(tuiTitle) 终端自动批准工具调用，可能读写副本目录外的文件并联网。",
-                      "\(tuiTitle) auto-approves tool calls. It may access files outside the copies folder and the network.")
+        Copy.t("将副本交给 \(tuiTitle)。终端可能联网和读写副本目录外的文件，请核对其授权提示。",
+               "\(tuiTitle) receives copies. It may use the network or files outside the copies folder. Review its permission prompts.")
     }
 
     var tuiCaption: String {

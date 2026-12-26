@@ -1,5 +1,6 @@
 import AppKit
 import DropAgentShelf
+import DropAgentJob
 import SwiftUI
 
 struct WorkbenchDetail: View {
@@ -10,6 +11,14 @@ struct WorkbenchDetail: View {
             VStack(spacing: 0) {
                 if session.paneFocus == .result, let result = session.selectedResult, result.output != nil {
                     resultTools(result)
+                    if let usage = result.modelUsage {
+                        HStack {
+                            Text(usage.label)
+                            if result.recipe == RecipeID.redact.fullTitle {
+                                Text(Copy.t("分享前请逐项核对脱敏范围。","Check the redactions before sharing."))
+                            }
+                        }.font(.caption).foregroundStyle(Palette.muted).padding(.horizontal,14)
+                    }
                     if let reason = result.failureReason {
                         HStack {
                             Text(Copy.jobMessage(reason)).font(.system(size: 12)).foregroundStyle(Palette.warning)
@@ -82,7 +91,8 @@ struct WorkbenchDetail: View {
     }
 
     private func chatHeight(in total: CGFloat) -> CGFloat {
-        showsTaskDrawer ? min(160, total * 0.28) : min(280, total * 0.48)
+        if session.currentModel != nil { return min(440,total * 0.70) }
+        return showsTaskDrawer ? min(160, total * 0.28) : min(280, total * 0.48)
     }
 
     @ViewBuilder private var preview: some View {

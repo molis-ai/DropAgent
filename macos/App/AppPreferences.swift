@@ -65,7 +65,9 @@ struct AppPreferences: Codable, Equatable {
     var copyHotKey: HotKeyChord
     var deleteHotKey: HotKeyChord
     var showDropWheel: Bool
-    var observeClipboard = true
+    var observeClipboard = false
+    var stageCopiedFiles = false
+    var clipboardConsentVersion = 1
     var actionOrder: [String]
     var shortcuts: [ShortcutAction]
     var panelX: Double?
@@ -134,7 +136,10 @@ struct AppPreferences: Codable, Equatable {
         pasteHotKey = try container.decodeIfPresent(HotKeyChord.self, forKey: .pasteHotKey) ?? .pasteDefault
         copyHotKey = try container.decodeIfPresent(HotKeyChord.self, forKey: .copyHotKey) ?? .copyDefault
         deleteHotKey = try container.decodeIfPresent(HotKeyChord.self, forKey: .deleteHotKey) ?? .deleteDefault
-        observeClipboard = try container.decodeIfPresent(Bool.self, forKey: .observeClipboard) ?? true
+        if try container.decodeIfPresent(Int.self, forKey: .clipboardConsentVersion) == 1 {
+            observeClipboard = try container.decodeIfPresent(Bool.self, forKey: .observeClipboard) ?? false
+            stageCopiedFiles = try container.decodeIfPresent(Bool.self, forKey: .stageCopiedFiles) ?? false
+        }
         showDropWheel = try container.decodeIfPresent(Bool.self, forKey: .showDropWheel) ?? true
         let order = try container.decodeIfPresent([String].self, forKey: .actionOrder) ?? []
         actionOrder = order.isEmpty ? ActionBarLayout.defaultOrder : order
@@ -160,7 +165,7 @@ struct AppPreferences: Codable, Equatable {
         case copyHotKey
         case deleteHotKey
         case showDropWheel
-        case observeClipboard
+        case observeClipboard, stageCopiedFiles, clipboardConsentVersion
         case actionOrder
         case shortcuts
         case panelX

@@ -5,15 +5,17 @@
 
 **菜单栏上的 Agent 置物架。** 把 PDF、截图或网页先放着，需要时在副本上处理，新文件出现在结果区，拖走就行。原件一个字节都不动。
 
-A macOS menu bar shelf for the coding agent you already have. Stage first, run on a copy, drag the new file out.
+A macOS menu bar shelf for files. Extract text on your Mac, bring your own model key or choose a supported CLI. Take the result as a new file.
 
 ![深色工作台：左侧是材料与剪贴板目录，右侧预览选中的 Markdown，底部常驻动作栏](docs/readme/workbench-dark.png)
 
 已发布 **0.2.0**。[下载 macOS 安装包](https://github.com/molis-ai/DropAgent/releases/tag/v0.2.0)（macOS 14+，Apple Silicon）。
 
+> 下文的 Molis Prologue、剪贴板授权和三家 CLI 选择适用于开发中的版本。0.2.0 下载包和旧截图不包含这些改动。完整构建依赖尚未公开的配套 SDK，见[构建说明](#从源码构建)。
+
 ## 为什么要有这么个东西
 
-你已经装了 Codex / Claude Code / Gemini CLI，它们很能干——前提是**有一个项目目录**。
+处理一份文件时，可以直接选自己的模型。已经使用 Codex、Claude Code 或 Gemini CLI 的人也可以沿用终端。
 
 手上这份东西却往往不是项目：一份报价 PDF、一张聊天截图、一篇要读的网页。为了让 Agent 碰它，你得临时找个目录把文件拷进去、开终端、`cd`、把「要什么、写到哪」讲清楚，跑完还得确认它没顺手改了原件。本来十几秒的事摊成几分钟，而且每来一份文件就重来一遍。
 
@@ -47,19 +49,23 @@ DropAgent 把这几分钟压回菜单栏上的三步。
 
 ## 拖着文件不放，轮盘会来找你
 
-![六瓣轮盘浮在深色桌面上：加入材料、发给终端、总结、提取信息、翻译、转 MD，总结一瓣高亮](docs/readme/workbench-wheel.png)
+拖动文件时，指针附近会出现六瓣轮盘。落到动作上先检查材料、输出和接收方，确认后再处理。落到对话上只准备材料。
 
-菜单栏图标很小，全屏时还会整条藏起来。所以拖动文件时指针旁会浮出六瓣轮盘：加入材料、发给终端、总结、提取信息、翻译、转 MD。
+在设置中可以关闭轮盘，菜单栏图标和面板仍然接收拖入。
 
-圆心是空的——不想选就停在中间，拖出外圈即消失。轮盘避开屏幕顶部的标签栏，不挡浏览器拖标签。设置 → 外观可以整个关掉；关掉之后菜单栏图标和面板照常接拖入。
+圆心不触发操作，拖出外圈即可取消。
 
-## 没有 Agent 也能用起来
+## 本机提取与 AI 动作
 
-图片和 PDF 的「提取文字」是**本机**做的：图片走 Vision OCR 生成 `ocr.md`，PDF 走 PDFKit 抽出可选中文字生成 `pdf.md`。不需要任何 CLI，不联网。扫描件 PDF 会明说没有可选中的文字，不会假装 OCR 过了。
+图片用 Vision OCR 生成 `ocr.md`。PDF 逐页读取文字，无文字层的页面尝试本机识别，生成 `pdf.md`。这两项不要求联网、CLI 或密钥。
 
-没装可用 CLI 的时候，DropAgent 不会偷偷调云端 API。架子仍然可以暂存、预览和拖出。
+选择「配置 AI → 添加模型」，填写协议、完整 HTTPS 端点、模型 ID 和密钥。也可以点 DeepSeek Flash 填入常用地址。密钥存入 macOS 钥匙串。点击「测试连接」会向对应服务发送一条不带用户材料的合成请求，可能收费。
 
-要终端 Agent 的六个动作，产出都是新文件：
+选择 Molis Prologue（BYOK）后，动作和对话均通过随包运行的 SDK 发送给所选服务。默认只传正文及本机识别文字。需要模型看图时，在确认页勾选发送所选图片或 PDF 页图，单次最多 6 张、合计 10 MB。请先确认服务支持视觉。正文限 120,000 字节、100 份文件，超限请缩小范围。脱敏动作会先将原文交给接收方。
+
+对话可追加材料、追问、重开和另存回答。另存不再调用模型。运行中可以停止，已发出的请求仍可能计费。网络中断后不会自动重新发送。如果已有完整的本机回执而文件未生成，可从失败结果恢复文件。
+
+六个内置 AI 动作与自定义动作都支持 BYOK。内置动作的输出如下。
 
 | 动作 | 新文件 | 说明 |
 | --- | --- | --- |
@@ -72,7 +78,7 @@ DropAgent 把这几分钟压回菜单栏上的三步。
 
 结果重名会变成 `brief 2.md`。「整合」必须交出合成稿：Agent 只回一句「已把三份材料整合完成」会判为失败，不会当成结果。
 
-预置 Runtime：Grok、Claude、Gemini、OpenCode、Cursor CLI、Codex、Kimi Code、CodeBuddy、Qwen Code。设置里也可以填命令名或直接选可执行文件，添加自定义 Runtime。
+外部 CLI 仅保留 Codex、Claude Code、Gemini CLI，选用时需自行安装和登录。旧版的自动选择、已移除项和自定义命令都回到待选择状态，不自动切换服务。已生成的文件和用户自定义动作保留。
 
 ## 隔离档位照实说
 
@@ -82,7 +88,8 @@ DropAgent 把这几分钟压回菜单栏上的三步。
 | --- | --- |
 | Codex 支持工作区沙箱参数 | 请求 Workspace Sandbox，限制由执行器提供。联网一栏显示请求开启或关闭 |
 | 其他未确认的执行器 | 在副本目录执行。对该目录之外的写入和联网权限不做保证 |
-| 「对话」和轮盘的「发给终端」 | 真正的终端会话，按选用的命令说明自动批准行为和权限范围 |
+| BYOK | 模型收到确认的材料，无法操作本机终端或工作区。文件由 DropAgent 保存 |
+| 外部 CLI 对话 | 真实终端，权限依照所选工具及其授权提示 |
 | PDF 和图片提取文字 | 本机执行，无需 Agent 和网络 |
 
 使用 CLI 时，材料内容可能发送至该 CLI 的模型服务。工具联网请求不控制模型连接。私密材料可只用本机文字提取。
@@ -91,17 +98,17 @@ DropAgent 把这几分钟压回菜单栏上的三步。
 
 ## 终端对话的权限和退出
 
-![对话页：结果预览下方是终端会话，底部写着「发给 Grok 是终端会话，不是副本沙箱」](docs/readme/workbench-terminal.png)
+切换至三家 CLI 之一后，对话使用该终端。使用 BYOK 时，对话和历史记录由原生界面管理。
 
-「对话」打开真实的终端会话。投递的是副本，终端可能读写副本目录以外的文件，也可能联网。终端里的对话不会自动成为结果文件。收起后可以回到原会话追问。切换执行器前请点「结束会话」，确认没有需要保留的任务。
+投递给终端的是副本。终端可能读写副本目录外的文件，也可能联网。终端里的回答不会自动成为结果文件。收起后可以继续追问。切换执行器前请先结束会话。
 
-预置终端按已有命令行选项运行。Codex 使用 `--ask-for-approval never`，Claude 使用 `--permission-mode bypassPermissions`，Gemini、Cursor、Kimi 和 Qwen 使用 `--yolo`。送入前请查看终端旁的批准与权限说明。面板快捷动作先确认，轮盘动作瓣松手后按默认选项直接运行。
+DropAgent 不传入免审批参数。请核对终端给出的权限提示。普通动作和终端会话分别检测可用性。
 
 ## 预览和使用剪贴板历史
 
 ![剪贴板预览：选中一条历史记录，右侧显示全文，右上角是复制与加入材料](docs/readme/workbench-clipboard.png)
 
-剪贴板历史默认就在目录里。点一条只是预览——不改系统剪贴板，也不进材料。要处理时按「加入材料」，才复制一份进来。
+剪贴板历史和复制文件自动暂存默认都关闭。在「设置 → AI 与存储」分别开启。开启后，点一条历史只预览。点击「加入材料」才会复制到材料区。
 
 历史最多保留最近 10 条。单条文字上限 256 KiB，图片上限 8 MiB。超限时跳过记录，仍可在内容留在剪贴板时直接粘贴。多选文字后可以合并复制，混合类型可以复制为文件。整段是单个网址时才按链接抓取。网址后面另有备注时，整段作为文字保留。
 
@@ -138,7 +145,7 @@ v0.2.0 是 adhoc 签名，尚未经过 Apple 公证。若系统拦截，确认�
 
 ### 独立本地试用
 
-在仓库根目录执行以下命令。Local 使用独立应用标识和临时签名，不查询发行证书，不替换其他安装。数据保存在 `~/Library/Application Support/DropAgent Local/`。首次打开后可直接试用示例 PDF。
+请先按下一节准备 SDK 和打包工具。Local 使用独立应用标识和临时签名，不替换其他安装。数据保存在 `~/Library/Application Support/DropAgent Local/`。首次打开后可直接试用示例 PDF。
 
 ```bash
 DROPAGENT_VARIANT=local bash macos/package-app.sh
@@ -147,7 +154,11 @@ open "macos/dist/DropAgent Local.app"
 
 ### 从源码构建
 
-需要 macOS 14+ 和 Swift 6 工具链（Xcode 或 Command Line Tools）。在仓库根目录：
+需要 macOS 14+、Swift 6 和构建用 esbuild 0.28.2。`swift run DropAgentCheck` 在 `macos/` 下独立运行。打包完整应用还需 `@prologue/sdk` 0.1.0-rc.4 的原生宿主配套构建，包含 `@prologue/sdk/native` 和 `resources.claimModelImage`。普通 rc.4 缺这两个接口。SDK 未随本仓库分发，公开获取与再分发尚未完成。
+
+有 Prologue 仓库访问权限时，检出 [配套源码 dcfa054c2](https://github.com/molis-ai/molis-prologue/commit/dcfa054c22072be23a3614992e173ea5c6be16f9)。若本地缺少该提交，可先在 Prologue 仓库执行 `git fetch origin refs/pull/291/head`。在其根目录用 Node 24.14.0 和 pnpm 11.9.0 执行 `pnpm install --frozen-lockfile && pnpm build`，再进入 `packages/sdk` 使用 npm 11.9.0 执行 `npm pack --ignore-scripts`。设置 `PROLOGUE_SDK_TGZ` 为所得包的绝对路径，`ESBUILD` 可指定打包工具路径。脚本核对归档的 SHA-256，缺失或不匹配时停止。终端用户不需要 Node、esbuild 或 CLI。
+
+在 DropAgent 仓库根目录执行以下命令。
 
 ```bash
 bash macos/package-app.sh
@@ -179,7 +190,7 @@ open macos/dist/DropAgent.app
 - 不覆盖原文件，不把结果自动写回原路径。
 - 不加载用户全局 MCP、Hooks、项目规则。
 - 不解析 TUI 画面，不模拟键盘去点终端菜单。
-- 不接云端 API / Ollama，不上 Mac App Store。
+- 不提供托管密钥或本地 Ollama 集成，不上 Mac App Store。
 - 不为某一家办公套件、聊天软件或 AI 桌面做插件。
 - 不把扫描件 PDF 当成已经 OCR 完成。
 
@@ -217,14 +228,20 @@ done
 
 在后台工作台检查命令末尾追加 `--idle-sample`，可用私有板连续更新 120 次，再观察 20 秒内的进程 CPU 时间。短测只覆盖工作台、剪贴板监听和文件预览，不能推算正常桌面的整日耗电。
 
-抓取和完整端到端诊断需要独立的 Chrome for Testing 或 Chromium 应用包。将 `TEST_BROWSER` 设为其 `.app` 路径。脚本用回环地址提供合成网页，退出时关闭本次浏览器并移除临时资料目录。完整模式还需要本机 Grok 命令，动作由测试替身驱动。
+抓取和完整端到端诊断需要独立的 Chrome for Testing 或 Chromium 应用包。将 `TEST_BROWSER` 设为其 `.app` 路径。脚本用回环地址提供合成网页，退出时关闭本次浏览器并移除临时资料目录。完整模式使用独立测试目录中的模拟终端和动作替身，无需安装或登录 CLI。
 
 ```bash
 python3 macos/scripts/test-browser.py "$APP" "$TEST_BROWSER"
 python3 macos/scripts/test-browser.py "$APP" "$TEST_BROWSER" --full
 ```
 
-真实模型验收须单独运行。以下测试会用 CLI 的现有登录向对应模型提交合成材料，可能消耗额度。终端验证使用两轮写出的文件核对上下文，不读取终端画面。
+内嵌模型的离线检查使用真实 WebKit 和 SDK，只替换网络响应，不读取密钥。
+
+```bash
+"$APP" --e2e --background --model-only
+```
+
+真实模型验收单独运行。以下测试会用 CLI 的现有登录向对应模型提交合成材料，可能消耗额度。终端验证使用两轮写出的文件核对上下文。
 
 ```bash
 "$APP" --e2e --background --live-runtime codex --actions probe
@@ -237,4 +254,4 @@ python3 macos/scripts/test-browser.py "$APP" --live-markdown codex
 
 ## 许可
 
-[MIT](LICENSE)。终端内嵌用了 [SwiftTerm](NOTICE)（MIT）。
+本仓自有代码使用 [MIT](LICENSE)。SwiftTerm 依照 [NOTICE](NOTICE)。外部模型服务、可选 CLI 和独立提供的 Prologue SDK 适用各自条款。

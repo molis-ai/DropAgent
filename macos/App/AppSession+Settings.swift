@@ -6,7 +6,7 @@ import Foundation
 
 extension AppSession {
     var machineBusy: Bool {
-        savingResults || preparingTUI || addingRuntime || jobInFlight || !runningItems.isEmpty ||
+        modelBusy || savingResults || preparingTUI || addingRuntime || jobInFlight || !runningItems.isEmpty ||
             isCapturing || !pageTasks.isEmpty || importsInProgress > 0 || isAdmittingFiles || pendingTUI != nil
     }
 
@@ -37,8 +37,8 @@ extension AppSession {
 
     func adoptExecutable(_ url: URL) async {
         guard canChangeMachine() else { return }
-        guard FileManager.default.isExecutableFile(atPath: url.path), !url.hasDirectoryPath else {
-            errorText = Copy.t("请选择可执行文件。", "Choose an executable file.")
+        guard AgentEngine(rawValue: url.lastPathComponent) != nil, FileManager.default.isExecutableFile(atPath: url.path), !url.hasDirectoryPath else {
+            errorText = Copy.t("请选择 codex、claude 或 gemini。", "Choose an executable file.")
             return
         }
         addingRuntime = true
@@ -54,73 +54,23 @@ extension AppSession {
                 settings.executableOverride = url.path
             }
             settings.tuiOverrides[engine.rawValue] = url.path
-            settings.tuiEngine = TUIEnginePreference(rawValue: engine.rawValue) ?? .auto
-            settings.selectedCustomID = nil
-        } else if let existing = settings.customRuntimes.first(where: { $0.executable == url.path }) {
-            settings.selectedCustomID = existing.id
+            settings.tuiEngine = TUIEnginePreference(rawValue: engine.rawValue) ?? .unselected
+            settings.connectionID = nil
         } else {
-            let custom = CustomRuntime(
-                title: url.deletingPathExtension().lastPathComponent,
-                executable: url.path,
-                kind: AgentEngine.detectedKind(binaryName: url.lastPathComponent, help: help)
-            )
-            settings.customRuntimes.append(custom)
-            settings.selectedCustomID = custom.id
+            errorText = Copy.t("仅支持 Codex、Claude Code 和 Gemini CLI。", "Choose Codex, Claude Code or Gemini CLI.")
+            return
         }
         resetTUISession()
+        resetModelContext()
         saveSettings()
-    }
-
-    func addRuntimeCommand(_ raw: String) async -> String? {
-        guard !tuiProcessRunning else { return activeTerminalMessage }
-        guard !machineBusy else { return busySettingsMessage }
-        switch RuntimeCommand.parse(raw) {
-        case .failure(.empty):
-            return Copy.t("写命令名或可执行文件路径。", "Enter a command name or executable path.")
-        case .failure(.hasArguments):
-            return Copy.t("只写命令本身，不要带参数。", "Enter the command only, without arguments.")
-        case .success(let command):
-            let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
-            let home = FileManager.default.homeDirectoryForCurrentUser
-            guard let url = RuntimeCommand.resolve(command: command, pathEnvironment: path, home: home) else {
-                return Copy.t("本机没找到这个命令。", "That command was not found on this Mac.")
-            }
-            await adoptExecutable(url)
-            return nil
-        }
     }
 
     func setTUIPreference(_ preference: TUIEnginePreference) {
         guard canChangeMachine() else { return }
         settings.tuiEngine = preference
-        settings.selectedCustomID = nil
+        settings.connectionID = nil
         resetTUISession()
-        saveSettings()
-    }
-
-    func setCustomRuntime(_ id: String) {
-        guard canChangeMachine() else { return }
-        settings.selectedCustomID = id
-        resetTUISession()
-        saveSettings()
-    }
-
-    func removeCustomRuntime(_ id: String) {
-        guard canChangeMachine() else { return }
-        settings.customRuntimes.removeAll { $0.id == id }
-        if settings.selectedCustomID == id {
-            settings.selectedCustomID = nil
-            settings.tuiEngine = .auto
-        }
-        resetTUISession()
-        saveSettings()
-    }
-
-    func setCustomRuntimeKind(_ id: String, kind: RuntimeKind) {
-        guard canChangeMachine() else { return }
-        guard let index = settings.customRuntimes.firstIndex(where: { $0.id == id }) else { return }
-        settings.customRuntimes[index].kind = kind
-        resetTUISession()
+        resetModelContext()
         saveSettings()
     }
 

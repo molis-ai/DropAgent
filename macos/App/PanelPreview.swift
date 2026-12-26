@@ -23,6 +23,12 @@ enum PanelPreview {
         private let out = DropAgentPaths.root.appendingPathComponent("preview", isDirectory: true)
 
         func applicationDidFinishLaunching(_ notification: Notification) {
+            // Launch Services may apply LSUIElement during launch after the
+            // early policy request. Lock down diagnostics before creating UI.
+            if DropAgentPaths.offscreen {
+                NSApp.setActivationPolicy(.prohibited)
+                StabilityE2E.assertOffscreen()
+            }
             session = AppSession()
             try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
@@ -133,7 +139,7 @@ enum PanelPreview {
             session.recipePresence = .none
             await settle()
             snapshot(host, name: "03b-no-agent-item")
-            session.presence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
+            session.presence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
             session.recipePresence = .none
             await settle()
             snapshot(host, name: "03c-tui-only")
@@ -145,14 +151,14 @@ enum PanelPreview {
             snapshot(host, name: "04-confirm")
 
             let confirmedPresence = session.recipePresence
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .unknown)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .unknown)
             await settle()
             snapshot(host, name: "04b-unconfirmed")
             session.recipePresence = confirmedPresence
             await settle()
 
             session.cancelConfirm()
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             session.chooseRecipe(.translate)
             await settle()
             snapshot(host, name: "04c-translate")
@@ -451,7 +457,7 @@ enum PanelPreview {
                     live.isolationShown = .tui
                 }
                 session.ttyLines = [
-                    TTYLine(kind: "sys", text: "Grok  ·  本机会话"),
+                    TTYLine(kind: "sys", text: "Codex  ·  本机会话"),
                     TTYLine(kind: "file", text: "材料  Example Domain"),
                     TTYLine(kind: "in", text: "›  读一下这页"),
                 ]
@@ -494,8 +500,8 @@ enum PanelPreview {
                 session.selectResult(failed.id)
                 await settle()
                 snapshot(host, name: "11-hash")
-                session.presence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
-                session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+                session.presence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
+                session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
                 session.aiTab = .work
                 await settle()
                 snapshot(host, name: "11b-failed-work")
@@ -512,8 +518,8 @@ enum PanelPreview {
                     live.event = "任务失败"
                 }
                 session.toggleSelect(id: retryID, command: false)
-                session.presence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
-                session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+                session.presence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
+                session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
                 session.aiTab = .work
                 await settle()
                 snapshot(host, name: "11c-failed-retry")
@@ -531,8 +537,8 @@ enum PanelPreview {
 
             session.hotKeyToggleOK = true
             session.hotKeyCaptureOK = true
-            session.presence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
-            session.recipePresence = .grok(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
+            session.presence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .tui)
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             session.prefs.setupCardDismissed = false
             session.suppressSetupCard = false
             session.setupPermissionsOverride = SetupFixtures.incomplete

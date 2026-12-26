@@ -4,11 +4,11 @@
 
 ## 做什么
 
-把外面来的东西变成合法 `Item`，交给 `Shelf.add`。来源：文件 URL、剪贴板、拖入/粘贴的网址、当前页（转 Capture）、别处复制的本地文件（App 盯板后把外部路径交给 `admit`）。历史列表里「放到架子」也走 `admitPayload`。
+把外面来的东西变成合法 `Item`，交给 `Shelf.add`。来源：文件 URL、剪贴板、拖入/粘贴的网址、当前页（转 Capture）、用户开启自动暂存后复制的本地文件（App 把外部路径交给 `admit`）。历史列表里「放到架子」也走 `admitPayload`。
 
 ## 不做什么
 
-不决定跑 Recipe 还是 TUI（发给终端由 AppShell 在轮盘「发给」二次调用 TUI）。不跑 Agent。不写 Jobs。
+启动动作或发送对话由 App 在用户确认后派发。不跑 Agent。不写 Jobs。
 
 ## Public
 
@@ -44,7 +44,7 @@ PageAdmit.setupStatus / requestTrustIfNeeded / requestAutomation / privacyTarget
 | 其他本地文件 | file | 该文件 |
 | 文件夹 | folder | 目录本身（第一版按一个条目） |
 | `http(s)` / 可读 webloc / 整段网址（架子进货） | web | 立刻 `url.txt`，后台补 `page.md?` + `snapshot.png?` |
-| 同上，但轮盘「发给」（`capturePages: false`） | url | 只有链接，送给终端 |
+| 同上，但轮盘「准备对话」（`capturePages: false`） | url | 只有链接，等待用户确认 |
 | 剪贴板纯文本（非整段 URL） | clip | 保留完整首尾空白，标题最多 160 个字符加省略号。正文与标题分开保存 |
 | 剪贴板图 | image | 写成 png |
 | 当前页 | web | Capture 产出的 url.txt + page.md? + snapshot.png? |
@@ -57,4 +57,4 @@ PageAdmit.setupStatus / requestTrustIfNeeded / requestAutomation / privacyTarget
 
 ## 调用
 
-`Shelf.add`；架子上的 http(s) 先 `add` 一条 WEB stub，再 `captureDroppedPages` → `Capture.captureURL`。热键抓页仍 `admitCurrentPage` → `Capture.captureFrontBrowser()`。授权门禁与前台冻结走 `PageAdmit`，不让 App 直接 import Capture。就绪清单的 AX / 自动化状态也走 `PageAdmit`。轮盘「发给」传 `capturePages: false`。面板任意处进货走默认抓页。自动动作等正文落盘再执行，部分成功时由用户查看后决定。批量和大文件后台复制，不覆盖后来改变的选择。仅在拖放回调中有效的文件先存入本次中转目录，再建立独立副本并回收中转文件。
+`Shelf.add`；架子上的 http(s) 先 `add` 一条 WEB stub，再 `captureDroppedPages` → `Capture.captureURL`。热键抓页仍 `admitCurrentPage` → `Capture.captureFrontBrowser()`。授权门禁与前台冻结走 `PageAdmit`，不让 App 直接 import Capture。就绪清单的 AX / 自动化状态也走 `PageAdmit`。轮盘「准备对话」传 `capturePages: false`。面板任意处进货走默认抓页。自动动作等正文落盘再执行，部分成功时由用户查看后决定。批量和大文件后台复制，不覆盖后来改变的选择。仅在拖放回调中有效的文件先存入本次中转目录，再建立独立副本并回收中转文件。

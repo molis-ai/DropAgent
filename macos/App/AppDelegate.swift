@@ -54,14 +54,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for task in session.pageTasks.values { task.cancel() }
         session.resetTUISession()
         session.cancelRun()
+        let pendingModel = session.modelTask
+        pendingModel?.cancel()
         let running = session.activeRun
         let terminal = session.terminalCleanup
-        guard running != nil || terminal != nil else { return .terminateNow }
+        guard running != nil || terminal != nil || pendingModel != nil else { return .terminateNow }
         // Give the process owner time to drain pipes and reap its cancelled child.
         // A blocked file system must not prevent an explicitly confirmed quit.
         let finished = OnceFlag()
         Task { @MainActor in
             _ = await running?.result
+            await pendingModel?.value
             await terminal?.value
             if finished.take() { sender.reply(toApplicationShouldTerminate: true) }
         }

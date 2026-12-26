@@ -216,7 +216,11 @@ extension AppSession {
     func setClipboardObservation(_ enabled: Bool) {
         prefs.observeClipboard = enabled
         savePreferences()
-        if enabled && !suppressSetupCard { startClipWatch() }
+        updateClipboardObserver()
+    }
+
+    func updateClipboardObserver() {
+        if (prefs.observeClipboard || prefs.stageCopiedFiles) && !enteringKey && !suppressSetupCard { startClipWatch() }
         else {
             clipWatchTask?.cancel()
             clipWatchTask = nil
@@ -241,7 +245,7 @@ extension AppSession {
     func notePasteboard(_ board: NSPasteboard? = nil, stageFiles: Bool = true) {
         let pasteboard = board ?? clipboardBoard
         let isObservedBoard = pasteboard.name == clipboardBoard.name
-        guard prefs.observeClipboard || !isObservedBoard else { return }
+        guard !enteringKey, prefs.observeClipboard || prefs.stageCopiedFiles || !isObservedBoard else { return }
         let change = pasteboard.changeCount
         if isObservedBoard {
             if change == lastPasteboardChange { return }
@@ -268,7 +272,7 @@ extension AppSession {
             payload: payload,
             inboxRoot: DropAgentPaths.inbox,
             jobsRoot: DropAgentPaths.jobs,
-            suppress: stageFiles == false || isAdmittingFiles
+            suppress: !stageFiles || isAdmittingFiles || (isObservedBoard && !prefs.stageCopiedFiles)
         )
         if toStage.isEmpty == false {
             loadFiles(toStage, automatic: isObservedBoard)
@@ -280,6 +284,7 @@ extension AppSession {
             if isObservedBoard { currentClipFingerprint = nil }
             return
         }
+        guard prefs.observeClipboard || !isObservedBoard else { return }
         guard let draft = clipDraft(from: payload) else {
             if isObservedBoard { currentClipFingerprint = nil }
             return

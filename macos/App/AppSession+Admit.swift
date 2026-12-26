@@ -236,9 +236,7 @@ extension AppSession {
             case .shelf:
                 return
             case .send:
-                if hasAgent {
-                    sendToTUI(itemIDs: ids)
-                }
+                prepareWheelChat(ids)
             case .recipe(let recipe):
                 Task { await startWheelRecipe(ids: ids, recipe: recipe) }
             }
@@ -248,6 +246,17 @@ extension AppSession {
         finishExternalDrag()
     }
 
+    private func prepareWheelChat(_ ids: [ItemID]) {
+        guard flushStageEdit() else { return }
+        shelf.setSelection(Set(ids))
+        paneFocus = .input
+        excludedAttachments.removeAll()
+        aiTab = .work
+        otherOpen = true
+        if !hasAgent { configureAI() }
+        refresh()
+    }
+
     private func routeWheel(_ result: AdmitResult, action: WheelAction) {
         let ids = result.admitted.map(\.id)
         guard !ids.isEmpty else { return }
@@ -255,12 +264,7 @@ extension AppSession {
         case .shelf:
             aiTab = .work
         case .send:
-            if hasAgent {
-                sendToTUI(itemIDs: ids)
-            } else {
-                errorText = Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
-                aiTab = .work
-            }
+            prepareWheelChat(ids)
         case .recipe(let recipe):
             Task { await startWheelRecipe(ids: ids, recipe: recipe) }
         }

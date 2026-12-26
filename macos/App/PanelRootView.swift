@@ -52,7 +52,7 @@ struct PanelRootView: View {
         .overlay {
             DropZoneOverlay(
                 title: Copy.t("加入材料", "Add to materials"),
-                subtitle: Copy.t("发给终端请拖到轮盘", "Send to the terminal from the wheel"),
+                subtitle: Copy.t("松手加入副本，确认后再发送", "Drop copies here and review before sending"),
                 offered: session.panelDropOffered,
                 hot: session.panelDropOffered,
                 reduceMotion: reduceMotion

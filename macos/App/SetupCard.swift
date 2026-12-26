@@ -143,7 +143,7 @@ struct SetupChecklist: View {
             actionTitle: ready ? nil : SetupCopy.installAgent,
             enabled: session.authorizingID == nil
         ) {
-            session.openTUIInstall(nil)
+            session.configureAI()
         }
     }
 

@@ -51,6 +51,7 @@ final class AppSession: ObservableObject {
     var clipDragging = false
     var clipWatchTask: Task<Void, Never>?
     var lastPasteboardChange = Int.min
+    var enteringKey = false
     var autoStaged: (change: Int, urls: [URL], ids: [ItemID])?
     @Published var recordingHotKey: HotKeySlot?
     private var cancellables = Set<AnyCancellable>()
@@ -75,6 +76,7 @@ final class AppSession: ObservableObject {
     @Published var recipePresence: AgentPresence = .none
     @Published var installedEngines: [AgentPresence] = []
     @Published var probingRuntime = false
+    @Published var cliLoginNeeded: AgentEngine?
     @Published var helpUnavailable = false
     @Published var addingRuntime = false
     private var presenceProbe: Task<Void, Never>?
@@ -108,6 +110,16 @@ final class AppSession: ObservableObject {
     @Published var confirmTerminalEnd = false
     var pendingNote = ""
     @Published var tuiSessionDirectory: URL?
+    @Published var sendImages = false
+    @Published var models: [ModelConnection] = []
+    @Published var modelTask: Task<Void,Never>?
+    @Published var managingModel = false
+    @Published var modelNote: String?
+    @Published var checkingModel: UUID?
+    @Published var conversation: ModelConversation?
+    @Published var excludedAttachments = Set<ItemID>()
+    @Published var chatPreview = ""
+    @Published var pendingQuestion: ChatQuestion?
     @Published var settings = AgentSettings()
     @Published var prefs = AppPreferences.default
     @Published var settingsOpen = false {
@@ -179,6 +191,8 @@ final class AppSession: ObservableObject {
         let savedSettings = try? DropAgentPaths.load(AgentSettings.self, from: DropAgentPaths.settingsFile, fallback: AgentSettings())
         let loaded = savedSettings ?? AgentSettings()
         settings = loaded
+        let savedModels = try? DropAgentPaths.load([ModelConnection].self,from:Self.modelsFile,fallback:[])
+        models = savedModels ?? []
         shelf = ShelfStore(fileURL: DropAgentPaths.shelfFile)
         clipHistory = ClipHistoryStore(directory: DropAgentPaths.clipboard)
         ingest = IngestService(shelf: shelf, inboxRoot: DropAgentPaths.inbox)
@@ -191,8 +205,27 @@ final class AppSession: ObservableObject {
         let args = ProcessInfo.processInfo.arguments
         suppressSetupCard = args.contains("--e2e") || args.contains("--preview") || args.contains("--capture")
         onboarded = FileManager.default.fileExists(atPath: DropAgentPaths.onboardedFile.path)
+        if let savedSettings {
+            do {
+                if try DropAgentPaths.upgrade(savedSettings, file: DropAgentPaths.settingsFile, marker: "runtimeFormat"),
+                   savedSettings.tuiEngine == .unselected && savedSettings.connectionID == nil {
+                    errorText = Copy.t("已保留旧设置。请在「AI 与存储」中配置模型，或选择 Codex、Claude Code、Gemini CLI。",
+                                       "Previous settings were saved. In AI & Storage, add a model or choose Codex, Claude Code or Gemini CLI.")
+                }
+            } catch { protectUnreadable(DropAgentPaths.settingsFile) }
+        }
+        if let loadedPrefs {
+            do {
+                if try DropAgentPaths.upgrade(loadedPrefs, file: DropAgentPaths.prefsFile, marker: "clipboardConsentVersion"),
+                   protectedFiles.isEmpty {
+                    let tip = Copy.t("剪贴板记录和自动暂存已暂停，可在设置中分别开启。", "Clipboard history and automatic staging are paused. Enable either in Settings.")
+                    errorText = [errorText, tip].compactMap { $0 }.joined(separator: " ")
+                }
+            } catch { protectUnreadable(DropAgentPaths.prefsFile) }
+        }
         if loadedPrefs == nil { protectUnreadable(DropAgentPaths.prefsFile) }
         if savedSettings == nil { protectUnreadable(DropAgentPaths.settingsFile) }
+        if savedModels == nil { protectUnreadable(Self.modelsFile) }
         switch shelf.load() {
         case .clean: break
         case .interrupted:
@@ -218,7 +251,7 @@ final class AppSession: ObservableObject {
             }
         }
         refreshClips()
-        if !suppressSetupCard && prefs.observeClipboard {
+        if !suppressSetupCard && (prefs.observeClipboard || prefs.stageCopiedFiles) {
             startClipWatch()
         }
         spotlight.objectWillChange
@@ -281,6 +314,7 @@ final class AppSession: ObservableObject {
 
     func refreshPresence(force: Bool = false, refreshHelp: Bool = false) {
         let requested = settings
+        if refreshHelp { cliLoginNeeded = nil }
         // The snapshot harness configures fixture presence synchronously.
         if suppressSetupCard {
             let snapshot = agent.probe(settings: requested, refreshHelp: refreshHelp)
@@ -396,6 +430,7 @@ final class AppSession: ObservableObject {
     }
 
     func toggleOther() {
+        if needsAISetup && !otherOpen { configureAI(); return }
         onPanelInteraction?()
         withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : Palette.floatExpand) {
             otherOpen.toggle()

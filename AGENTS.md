@@ -26,5 +26,5 @@ DROPAGENT_ROOT=/tmp/dropagent-capture-live macos/dist/DropAgent.app/Contents/Mac
 - 禁止 Utils / Common / Helper 杂烩包；跨模块只走 public API；App 是唯一装配点
 - 不加载用户全局 MCP / Hooks；Prompt 里不写原件路径
 - 不自动覆盖用户原文件；复制不用符号链接
-- 第一版不上 Mac App Store；不接云端 API / Ollama
+- 第一版不上 Mac App Store。BYOK 仅按 specs/prologue-byok/spec.md 经 Prologue 连接用户明确选择的模型。不接 Ollama 专用接口
 - 不解析 TUI 画面、不模拟键盘去点终端菜单

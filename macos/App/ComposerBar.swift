@@ -6,7 +6,7 @@ struct ComposerBar: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            Text(session.selectedItems.isEmpty ? "" : "\(session.selectedItems.count)")
+            Text(session.currentModel != nil || session.selectedItems.isEmpty ? "" : "\(session.selectedItems.count)")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(Palette.muted)
                 .frame(minWidth: 16, alignment: .leading)
@@ -30,9 +30,9 @@ struct ComposerBar: View {
                 Label(Copy.t("发送", "Send"), systemImage: "arrow.up")
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(!session.canSendToTUI)
+            .disabled(!session.canSendToTUI || (session.currentModel != nil && session.promptText.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty))
             .accessibilityIdentifier("send")
-            .accessibilityLabel(Copy.t("发送到 \(session.tuiTitle) 终端", "Send to the \(session.tuiTitle) terminal"))
+            .accessibilityLabel(session.currentModel != nil ? Copy.t("发送给模型","Send to model") : Copy.t("发送到 \(session.tuiTitle) 终端", "Send to the \(session.tuiTitle) terminal"))
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)

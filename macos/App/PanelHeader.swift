@@ -89,14 +89,10 @@ struct PanelHeader: View {
     @ViewBuilder
     private var statusChip: some View {
         let missing: String = {
-            if let id = session.settings.selectedCustomID,
-               let custom = session.settings.customRuntimes.first(where: { $0.id == id }) {
-                return Copy.t("未发现 \(custom.title)", "\(custom.title) not found")
-            }
             if let engine = session.settings.tuiEngine.engine {
                 return Copy.t("未发现 \(engine.shortTitle)", "\(engine.shortTitle) not found")
             }
-            return Copy.t("选择 Agent", "Choose agent")
+            return Copy.t("配置 AI", "Configure AI")
         }()
         let label = session.isCapturing
             ? Copy.t("抓取中", "Capturing")
@@ -104,10 +100,10 @@ struct PanelHeader: View {
         let spoken = session.isCapturing
             ? Copy.t("正在抓当前页", "Capturing the current page")
             : session.hasAgent
-                ? Copy.t("\(session.tuiTitle) 可用", "\(session.tuiTitle) available")
+                ? Copy.t("\(session.tuiTitle) 已选中", "\(session.tuiTitle) selected")
                 : missing
         let symbol = session.isCapturing ? "dot.radiowaves.left.and.right"
-            : session.hasAgent ? "terminal" : "plus.circle"
+            : session.currentModel != nil ? "bubble.left.and.text.bubble.right" : session.hasAgent ? "terminal" : "plus.circle"
         let chip = HStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
@@ -147,7 +143,7 @@ struct PanelHeader: View {
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
             .help(Copy.t("选择终端", "Choose terminal"))
-            .accessibilityHint(Copy.t("选择终端 Agent", "Choose a terminal agent"))
+            .accessibilityHint(Copy.t("选择模型或终端", "Choose a model or terminal"))
         }
     }
 
@@ -157,30 +153,18 @@ struct PanelHeader: View {
             Button(Copy.t("结束当前会话…", "End current session…")) { session.confirmTerminalEnd = true }
             Divider()
         }
-        Button(Copy.t("自动", "Auto")) { session.setTUIPreference(.auto) }
-            .disabled(session.tuiProcessRunning)
+        Button(Copy.t("使用自己的模型…", "Use your own model…")) {
+            session.settingsSection = .machine
+            session.settingsOpen = true
+        }
         Divider()
-        ForEach(AgentEngine.tuiCases) { engine in
+        ForEach(session.models) { model in
+            Button((session.settings.connectionID == model.id ? "✓ " : "") + model.displayName + " · " + model.host) {
+                session.chooseModel(model)
+            }.disabled(session.machineBusy || session.tuiProcessRunning)
+        }
+        ForEach(AgentEngine.allCases.filter { engine in session.installedEngines.contains { $0.engine == engine } }) { engine in
             engineMenuButton(engine)
-        }
-        if AgentEngine.cliCases.isEmpty == false {
-            Divider()
-            ForEach(AgentEngine.cliCases) { engine in
-                engineMenuButton(engine)
-            }
-        }
-        if session.settings.customRuntimes.isEmpty == false {
-            Divider()
-            ForEach(session.settings.customRuntimes) { custom in
-                let found = session.installedEngines.contains { $0.runtimeKey == "custom:\(custom.id)" }
-                let selected = session.settings.selectedCustomID == custom.id
-                Button {
-                    session.setCustomRuntime(custom.id)
-                } label: {
-                    Text(customMenuTitle(custom, found: found, selected: selected))
-                }
-                .disabled(session.tuiProcessRunning)
-            }
         }
         Divider()
         Button(Copy.t("重新检测", "Check again")) {
@@ -192,7 +176,7 @@ struct PanelHeader: View {
         }
         Button(Copy.t("指定可执行文件…", "Choose executable…")) { session.pickTUIExecutable() }
             .disabled(session.tuiProcessRunning)
-        ForEach(AgentEngine.tuiCases) { engine in
+        ForEach(AgentEngine.allCases) { engine in
             Button(Copy.t("如何安装 \(engine.shortTitle)", "How to install \(engine.shortTitle)")) {
                 session.openTUIInstall(engine)
             }
@@ -201,9 +185,7 @@ struct PanelHeader: View {
 
     private func engineMenuButton(_ engine: AgentEngine) -> some View {
         let found = session.installedEngines.contains { $0.engine == engine }
-        let selected = session.settings.selectedCustomID == nil
-            && (session.settings.tuiEngine.engine == engine
-                || (session.settings.tuiEngine == .auto && session.presence.engine == engine))
+        let selected = session.settings.tuiEngine.engine == engine
         return Button {
             if let preference = TUIEnginePreference(rawValue: engine.rawValue) {
                 session.setTUIPreference(preference)
@@ -220,14 +202,5 @@ struct PanelHeader: View {
             return Copy.t("\(mark)\(engine.shortTitle)（未安装）", "\(mark)\(engine.shortTitle) (not installed)")
         }
         return "\(mark)\(engine.shortTitle)"
-    }
-
-    private func customMenuTitle(_ custom: CustomRuntime, found: Bool, selected: Bool) -> String {
-        let mark = selected ? "✓ " : ""
-        let kind = custom.kind == .cli ? Copy.t("CLI", "CLI") : "TUI"
-        if found == false {
-            return Copy.t("\(mark)\(custom.title)（未安装 · \(kind)）", "\(mark)\(custom.title) (not installed · \(kind))")
-        }
-        return "\(mark)\(custom.title) · \(kind)"
     }
 }

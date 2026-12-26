@@ -18,6 +18,15 @@ struct RecipeConfirmationView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
             }
+            if !session.isLocalRecipe(session.confirmRecipeID) {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(batch.enumerated()), id: \.element.id) { index, item in
+                            Text("\(index + 1) · \(item.title)").lineLimit(1).fixedSize()
+                        }
+                    }.font(.caption)
+                }.frame(height: 21)
+            }
             Text(session.recipeActorLine + "  " + outputDescription)
                 .font(.system(size: 12))
                 .foregroundStyle(Palette.muted)
@@ -26,6 +35,10 @@ struct RecipeConfirmationView: View {
                RecipeCatalog.choices(for: recipe).choices.isEmpty == false
             {
                 RecipeOptionChips(session: session, recipe: recipe)
+            }
+            if session.currentModel != nil && !session.isLocalRecipe(session.confirmRecipeID)
+                && batch.contains(where: { $0.kind == .image || $0.kind == .pdf }) {
+                ImageConsent(session:session)
             }
             RecipeFacts(
                 count: batch.count,
@@ -87,5 +100,14 @@ struct RecipeConfirmationActions: View {
             .accessibilityIdentifier("cancel-confirm")
             Spacer(minLength: 0)
         }
+    }
+}
+
+struct ImageConsent: View {
+    @ObservedObject var session: AppSession
+    var body: some View {
+        Toggle(Copy.t("发送所选图片和 PDF 页图（需视觉模型）","Include selected images and PDF pages (vision model required)"),isOn:$session.sendImages)
+            .toggleStyle(.checkbox).font(.caption)
+            .help(Copy.t("关闭时仅发送本机提取的文字。一次最多发送 6 张、10 MB。","Off sends extracted text. Limit 6 images and 10 MB."))
     }
 }

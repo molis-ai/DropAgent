@@ -61,6 +61,10 @@ public enum ImageText: Sendable {
 
     private static func recognizeSync(url: URL, languages: [String]) throws -> [ImageTextLine] {
         guard let cgImage = cgImage(at: url) else { throw ImageTextError.unreadable }
+        return try recognize(cgImage, languages: languages)
+    }
+
+    static func recognize(_ cgImage: CGImage, languages: [String]) throws -> [ImageTextLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true

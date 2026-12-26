@@ -1840,21 +1840,15 @@
           <div class="agent-wrap">
             <button type="button" class="agent-pill" id="agentPill" aria-haspopup="listbox" aria-expanded="false">
               <span class="status-ico" id="agentIcon" aria-hidden="true"></span>
-              <span id="agentLabel">Grok</span>
+              <span id="agentLabel">Codex</span>
               <svg class="chev" width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
                 <path d="M1.5 2.8 4 5.2 6.5 2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
               </svg>
             </button>
             <div class="engine-menu" id="engineMenu" hidden>
-              <button type="button" data-pick="Grok">Grok</button>
-              <button type="button" data-pick="Claude">Claude</button>
-              <button type="button" data-pick="Gemini" disabled>Gemini（未安装）</button>
-              <button type="button" data-pick="OpenCode">OpenCode</button>
-              <button type="button" data-pick="Cursor CLI">Cursor CLI</button>
+              <button type="button" data-pick="Claude">Claude Code</button>
+              <button type="button" data-pick="Gemini" disabled>Gemini CLI（未安装）</button>
               <button type="button" data-pick="Codex">Codex</button>
-              <button type="button" data-pick="Kimi Code">Kimi Code</button>
-              <button type="button" data-pick="CodeBuddy">CodeBuddy</button>
-              <button type="button" data-pick="Qwen Code">Qwen Code</button>
               <button type="button" data-pick="">未发现终端</button>
             </div>
           </div>
@@ -1931,7 +1925,7 @@
         <div class="setup-list">
           <div class="settings-sec">使用准备</div>
           <div class="settings-sec">终端</div>
-          <div class="setup-row ok"><div class="row-title"><span class="mark">✓</span>终端 Agent</div><div class="cap">已发现 Grok</div></div>
+          <div class="setup-row ok"><div class="row-title"><span class="mark">✓</span>终端 Agent</div><div class="cap">已发现 Codex</div></div>
           <div class="settings-sec">抓当前页</div>
           <div class="settings-lead">授权你常用的那一家即可。把文件拖进架子不需要这些。</div>
           <div class="setup-row"><div class="row-title"><span class="mark">○</span>辅助功能</div><div class="cap">读取当前页地址需要它。点允许后，在系统提示里打开设置，并打开 DropAgent。</div><button class="act" type="button">允许</button></div>
@@ -1969,7 +1963,7 @@
       <div class="log" id="floatLog"></div>
       <form class="composer" id="composer">
         <span class="count" id="composeMeta"></span>
-        <input id="prompt" type="text" placeholder="写给 Grok" autocomplete="off" />
+        <input id="prompt" type="text" placeholder="写给 Codex" autocomplete="off" />
         <button class="go" id="send" type="button" aria-label="发送">
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4.5 13.5 8 9 11.5"/></svg>
         </button>
@@ -2057,7 +2051,7 @@
       "整合多份材料": { label: "篇幅", hint: "", items: ["一页", "完整一份"], def: "完整一份" }
     };
     const state = {
-      open: true, hasTui: true, hasRecipe: true, tui: "Grok",
+      open: true, hasTui: true, hasRecipe: true, tui: "Codex",
       selected: [], anchor: null, items: [],
       copied: null, ttyLog: [], ai: "work", listW: 196, multiSelect: false,
       results: [], focus: "input", resultId: null, opt: {}, otherOpen: false,
@@ -3181,33 +3175,33 @@
         state.setupDismissed = false;
         const idle = (id, name, kind, time) => ({ id, name, kind, source: name, time, status: "idle", recipe: null, event: "", output: null });
         function connect(tui, hasRecipe) {
-          state.hasTui = !!tui; state.tui = tui || "Grok"; state.hasRecipe = hasRecipe;
+          state.hasTui = !!tui; state.tui = tui || "Codex"; state.hasRecipe = hasRecipe;
         }
         if (scene === "onboard") {
-          connect("Grok", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work"; state.onboarded = false; state.onboardBeat = 0;
+          connect("Codex", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work"; state.onboarded = false; state.onboardBeat = 0;
         }
         if (scene === "empty") {
-          connect("Grok", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work"; state.onboarded = true;
+          connect("Codex", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work"; state.onboarded = true;
         }
         if (scene === "staged") {
-          connect("Grok", true);
+          connect("Codex", true);
           state.items = [idle("1", "Q3-pricing.pdf", "pdf", "2:11"), idle("2", "截图 09-05.png", "image", "2:08")];
           state.selected = ["1"]; state.anchor = "1"; state.ai = "work";
         }
         if (scene === "multi") {
-          connect("Grok", true);
+          connect("Codex", true);
           state.items = [idle("1", "Q3-pricing.pdf", "pdf", "2:11"), idle("2", "截图 09-05.png", "image", "2:08"), idle("3", "https://dropoverapp.com", "url", "2:07")];
           state.selected = ["1", "2"]; state.anchor = "1"; state.ai = "work";
         }
         if (scene === "sent") {
-          connect("Grok", true); state.ai = "tty"; state.otherOpen = true;
+          connect("Codex", true); state.ai = "tty"; state.otherOpen = true;
           state.items = [
             { id: "1", name: "Q3-pricing.pdf", source: "Q3-pricing.pdf", kind: "pdf", time: "2:11", status: "sent", recipe: null, event: "", output: null },
             { id: "2", name: "截图 09-05.png", source: "截图 09-05.png", kind: "image", time: "2:08", status: "sent", recipe: null, event: "", output: null }
           ];
           state.selected = ["1", "2"]; state.anchor = "1";
           state.ttyLog = [
-            { k: "sys", t: "Grok  ·  本机会话" },
+            { k: "sys", t: "Codex  ·  本机会话" },
             { k: "file", t: "📎  Q3-pricing.pdf" },
             { k: "file", t: "📎  截图 09-05.png" },
             { k: "in", t: "›  哪几条不能对外说" },
@@ -3215,12 +3209,12 @@
           ];
         }
         if (scene === "web") {
-          connect("Grok", true);
+          connect("Codex", true);
           state.items = [{ id: "w", name: "Example Domain", kind: "web", source: "example.com", time: "2:16", status: "idle", recipe: null, event: "", output: null, url: "https://example.com" }];
           state.selected = ["w"]; state.anchor = "w"; state.ai = "work";
         }
         if (scene === "done") {
-          connect("Grok", true); state.ai = "result";
+          connect("Codex", true); state.ai = "result";
           state.focus = "result";
           state.resultId = "r1";
           state.results = [{ id: "r1", name: "summary.md", output: "summary.md", recipe: "总结文件", opt: "中 · 500 字", kind: "md", sourceItemIDs: ["1"] }];
@@ -3233,7 +3227,7 @@
           state.ai = "work";
         }
         if (scene === "confirm") {
-          connect("Grok", true); state.ai = "work";
+          connect("Codex", true); state.ai = "work";
           state.items = [idle("1", "Q3-pricing.pdf", "pdf", "2:11")];
           state.items[0].status = "confirm";
           state.items[0].recipe = "翻译文件";
@@ -3241,7 +3235,7 @@
           state.selected = ["1"]; state.anchor = "1";
         }
         if (scene === "other") {
-          connect("Grok", true);
+          connect("Codex", true);
           state.items = [idle("1", "Q3-pricing.pdf", "pdf", "2:11"), idle("2", "截图 09-05.png", "image", "2:08")];
           state.selected = ["1"]; state.anchor = "1"; state.ai = "work";
           state.otherOpen = true;
@@ -3252,14 +3246,14 @@
           state.selected = ["1"]; state.anchor = "1";
         }
         if (scene === "onlytui") {
-          connect("Grok", false); state.ai = "work";
+          connect("Codex", false); state.ai = "work";
           state.items = [idle("1", "Q3-pricing.pdf", "pdf", "2:11")];
           state.selected = ["1"]; state.anchor = "1";
         }
         state.setup = scene === "setup";
         state.settings = scene === "settings";
         if (scene === "setup" || scene === "settings") {
-          connect("Grok", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work";
+          connect("Codex", true); state.items = []; state.selected = []; state.anchor = null; state.ai = "work";
         }
         render();
       });
