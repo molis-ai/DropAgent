@@ -1,4 +1,4 @@
-import DropAgentIngest
+import MolisDropIngest
 import Foundation
 
 enum SetupCardPolicy {
@@ -146,8 +146,8 @@ enum SetupCopy {
 
     static var accessibilityNeed: String {
         Copy.t(
-            "读取当前页地址需要它。点允许后，在系统提示里打开设置，并打开 DropAgent。",
-            "Needed to read the current page address. Allow, then turn DropAgent on in the system prompt."
+            "读取当前页地址需要它。点允许后，在系统提示里打开设置，并打开 molis-drop。",
+            "Needed to read the current page address. Allow, then turn molis-drop on in the system prompt."
         )
     }
 
@@ -157,8 +157,8 @@ enum SetupCopy {
 
     static var accessibilityForeign: String {
         Copy.t(
-            "系统列表里开着的可能是另一份 DropAgent。请核对该应用。",
-            "The toggle in System Settings may belong to another copy of DropAgent. Check which app was allowed."
+            "系统列表里开着的可能是另一份 molis-drop。请核对该应用。",
+            "The toggle in System Settings may belong to another copy of molis-drop. Check which app was allowed."
         )
     }
 

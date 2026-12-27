@@ -1,11 +1,11 @@
 import Foundation
 
 enum Onboarding {
-    static let sampleFileName = "DropAgent Sample.pdf"
-    static var title: String { Copy.t("放入材料，生成新文件。", "Add a file. Create something new.") }
+    static let sampleFileName = "molis-drop Sample.pdf"
+    static var title: String { Copy.t("先试一份 PDF", "Try a sample PDF") }
     static var intro: String {
-        Copy.t("用示例 PDF 体验文字提取。原文件保持不变。",
-               "Extract text from a sample PDF. Your original stays unchanged.")
+        Copy.t("提取文字，核对原文，再把结果带走。\n全程在本机完成，无需配置 AI。",
+               "Extract text from a sample PDF on this Mac. No network or AI setup needed.")
     }
     static var tryTitle: String { Copy.t("试用示例 PDF", "Try sample PDF") }
     static var coach: String {

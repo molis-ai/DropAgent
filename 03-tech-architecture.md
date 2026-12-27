@@ -1,6 +1,6 @@
-# DropAgent 总技术方案
+# molis-drop 总技术方案
 
-状态：总方案。产品事实以 `01-requirements.md`、`02-prototype-design.md` 为准。  
+状态：总方案。产品事实以 `01-requirements.md`、`02-prototype-design.md` 为准。
 本文管：怎么拆包、谁调用谁、数据放哪、第一版做到哪。不管 Prompt 正文、不管营销文案。
 
 各模块细案在 `design/modules/`。实现必须能对上本文的调用链；对不上先改方案再改代码。
@@ -15,7 +15,7 @@ Mac 菜单栏文件架。App 装配本地、Molis Prologue 自带密钥和三家
 
 | 层 | 路径 | 职责 |
 |----|------|------|
-| 产品内核 | `macos/Packages/` | 无 UI 的纯逻辑：架子、进货、任务、探测 Agent、剪贴板形态、抓网页。可单测。 |
+| 产品内核 | `macos/Packages/` | 无 UI 的纯逻辑：架子、进货、任务、探测终端工具、剪贴板形态、抓网页。可单测。 |
 | 菜单栏壳 | `macos/App/` | 状态栏、面板、拖入命中、快捷键、内嵌 PTY 视图。只通过内核 public API。 |
 | 设计原型 | `prototype/` | 同一套模块名和状态机的 HTML，用来打磨交互。禁止在原型里发明内核没有的业务规则。 |
 
@@ -31,26 +31,26 @@ Mac 菜单栏文件架。App 装配本地、Molis Prologue 自带密钥和三家
 macos/
   App/                      壳：菜单栏、窗口、快捷键注册。不许写 Job / Hash / 抓页。
   Packages/
-    DropAgentShelf/        架子：条目、选择、状态。唯一持有 Item 列表。
-    DropAgentIngest/       进货：拖入解析、剪贴板、当前页抓取。只调用 Shelf.add。
-    DropAgentJob/          副本任务：Jobs/<id>、Recipe、Hash、事件日志。
-    DropAgentAgent/        探测本机 Agent、隔离档位文案。不跑 UI、不持有架子。
-    DropAgentTUI/          把材料和用户那句话送进对应 TUI 会话。不解析屏幕。
-    DropAgentPasteboard/   拖出 / 复制：按条目组装系统剪贴板。另管最近 10 条剪贴板历史（落盘、不去架子）。启用自动暂存后，复制的本地文件由 App走 Ingest，不进这段历史。
-    DropAgentCapture/      读前台浏览器 URL+标题，或按已有 URL 抓正文 md、截图。被 Ingest 调用。
+    MolisDropShelf/        架子：条目、选择、状态。唯一持有 Item 列表。
+    MolisDropIngest/       进货：拖入解析、剪贴板、当前页抓取。只调用 Shelf.add。
+    MolisDropJob/          副本任务：Jobs/<id>、Recipe、Hash、事件日志。
+    MolisDropRuntime/        探测本机终端、隔离档位文案。不跑 UI、不持有架子。
+    MolisDropTUI/          把材料和用户那句话送进对应 TUI 会话。不解析屏幕。
+    MolisDropPasteboard/   拖出 / 复制：按条目组装系统剪贴板。另管最近 10 条剪贴板历史（落盘、不去架子）。启用自动暂存后，复制的本地文件由 App走 Ingest，不进这段历史。
+    MolisDropCapture/      读前台浏览器 URL+标题，或按已有 URL 抓正文 md、截图。被 Ingest 调用。
 ```
 
 依赖方向（箭头表示「允许依赖」）：
 
 ```text
 App
-  → Shelf, Ingest, Job, Agent, TUI, Pasteboard
+  → Shelf, Ingest, Job, Runtime, TUI, Pasteboard
 
 Ingest → Shelf, Capture
-Job    → Shelf, Agent
-TUI    → Shelf, Agent
+Job    → Shelf, Runtime
+TUI    → Shelf, Runtime
 Capture → （系统 API / 网络）。禁止依赖 Shelf / Job / TUI
-Agent  → 无业务依赖
+Runtime → 无业务依赖
 Pasteboard → 只读 Item 快照（值类型），不依赖 Shelf 单例
 Shelf  → 无业务依赖
 ```
@@ -119,9 +119,9 @@ D. 拿走
 ### 4.2 Job 目录
 
 ```text
-~/Library/Application Support/DropAgent/Jobs/<id>/
+~/Library/Application Support/molis-drop/Jobs/<id>/
   input/          快照，只读
-  work/           Agent 工作目录
+  work/           执行工作目录
   output/         只从这里回到架子
   manifest.json
   events.jsonl
@@ -142,11 +142,11 @@ Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做
 | 模块 | 做什么 | 不做什么 |
 |------|--------|----------|
 | App | 窗口、拖入命中（文件行 / 对话区 / 图标）、快捷键、拼 UI | 业务规则 |
-| Shelf | 增删改、多选、查询 | 跑 Agent、抓网页 |
+| Shelf | 增删改、多选、查询 | 执行任务、抓网页 |
 | Ingest | 把外部东西变成 Item | 决定跑 Recipe 还是 TUI |
 | Capture | URL+标题、md、截图 | 加入架子 |
 | Job | 副本、Recipe、Hash、事件；图片文字提取用 Vision，PDF 抽字用 PDFKit | 画 UI、发 TUI |
-| Agent | 发现二进制、档位文案、执行配置 | 选 Recipe |
+| Runtime | 发现二进制、档位文案、执行配置 | 选 Recipe |
 | TUI | 投递进已有或新拉起的会话 | 解析 TUI 画面 |
 | Pasteboard | 按 kind 填多种 UTI；记下最近剪贴板 | 删除架子条目、改系统当前剪贴板 |
 
@@ -157,7 +157,7 @@ Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做
 - `design/modules/ingest.md`
 - `design/modules/capture.md`
 - `design/modules/job.md`
-- `design/modules/agent.md`
+- `design/modules/runtime.md`
 - `design/modules/tui.md`
 - `design/modules/pasteboard.md`
 - `design/modules/ai-pane.md`（UI 状态，属于 App 的一块，规则仍来自 Job/TUI）
@@ -181,7 +181,7 @@ Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做
 
 ---
 
-## 7. Agent 与安全
+## 7. 执行来源与安全
 
 只探测 codex、claude、gemini。未选择时不启动。App 通过 `ModelExecution` 将 Prologue 调用注入 Job。WebKit 容器加载本地固定 SDK，Swift 限定网络、凭据和已选图片，模型路径不进入 PTY。
 
@@ -196,13 +196,13 @@ Shelf 列表存 Application Support 下的 `shelf.json`。不进 iCloud、不做
 
 Recipe 跑完：对 `sourceURL` 若是本地文件，再读一遍 Hash，必须与 admit 时一致。
 
-抓网页：DropAgent 自己联网，UI 不把它说成 Workspace。失败策略见 Capture 模块。
+抓网页：molis-drop 自己联网，UI 不把它说成 Workspace。失败策略见 Capture 模块。
 
 ---
 
 ## 8. 拖出形态（Pasteboard）
 
-由 `DropAgentPasteboard` 按 Item.kind 填写，不按目标 App 名称分支。
+由 `MolisDropPasteboard` 按 Item.kind 填写，不按目标 App 名称分支。
 
 | 条目 | 始终尽量带上 |
 |------|----------------|
@@ -220,14 +220,14 @@ Recipe 跑完：对 `sourceURL` 若是本地文件，再读一遍 Hash，必须�
 
 工程原型（真跑通）先于六 Recipe 全开、先于 Claude/Gemini：
 
-1. Shelf + Ingest 拖入文件 + 面板列表  
-2. Job：仅「总结文件」+ Codex + Hash  
-3. Pasteboard 拖到 Finder  
-4. TUI.send 最小闭环（能把文件和一句话送进 Codex 会话）  
-5. 剪贴板进出  
-6. Capture 快捷键（Safari/Chrome）  
-7. 其余 Recipe  
-8. 拖放轮盘、多选 Recipe、网站组合拖出文件夹  
+1. Shelf + Ingest 拖入文件 + 面板列表
+2. Job：仅「总结文件」+ Codex + Hash
+3. Pasteboard 拖到 Finder
+4. TUI.send 最小闭环（能把文件和一句话送进 Codex 会话）
+5. 剪贴板进出
+6. Capture 快捷键（Safari/Chrome）
+7. 其余 Recipe
+8. 拖放轮盘、多选 Recipe、网站组合拖出文件夹
 
 设计原型 `prototype/` 与上述状态机对齐，用 Impeccable 打磨；不替代 1–4 的本机验收。
 
@@ -239,29 +239,29 @@ Recipe 跑完：对 `sourceURL` 若是本地文件，再读一遍 Hash，必须�
 
 端到端（本机）：
 
-1. 拖 PDF 进列表，不跑 Agent。  
-2. 总结后原件 Hash 不变，`output/summary.md` 可拖到桌面。  
-3. 无 TUI 时发送禁用、进货仍可；芯片对应 CLI 不能跑 Job 时 Recipe 禁用，有 TUI 仍可发送。  
+1. 拖 PDF 进列表，不执行任务。
+2. 总结后原件 Hash 不变，`output/summary.md` 可拖到桌面。
+3. 无 TUI 时发送禁用、进货仍可；芯片对应 CLI 不能跑 Job 时 Recipe 禁用，有 TUI 仍可发送。
 4. 快捷键在 Safari 有地址时出现 WEB 条；读失败有明确失败，不造假条目。
 
 ---
 
 ## 11. 扩展怎么加
 
-- 新进货源：只加 Ingest 的一个 admit* ，产出 Item。  
-- 新 Agent：只加 Agent 的一个 Adapter，Job/TUI 不改签名。  
-- 新 Recipe：只加 Job 的 Recipe 声明（输入输出 + 权限），不开放任意 Shell。  
+- 新进货源：只加 Ingest 的一个 admit* ，产出 Item。
+- 新增执行来源需要明确授权，按 Runtime、Job 与 TUI 的合同复核。
+- 新 Recipe：只加 Job 的 Recipe 声明（输入输出 + 权限），不开放任意 Shell。
 - 新 UI：只加 App，不把规则写进 View。
 
 ---
 
 ## 12. 本文不管什么
 
-- 六个 Recipe 的 Prompt 全文  
-- 具体快捷键组合  
-- MAS 沙箱方案  
+- 六个 Recipe 的 Prompt 全文
+- 具体快捷键组合
+- MAS 沙箱方案
 - 多设备同步
 
-### 文件工作台装配（2026-09-12）
+### 文件工作台装配
 
-`PanelRootView` 拼 `WorkbenchSidebar` / `WorkbenchDetail`，后者挂 `ContentStage`、确认状态、常驻 `RecipeChooser` 与保持实例的 `AIPane`。`AppSession+Workbench` 持有剪贴板焦点与入架、结果对照；历史不是 Item，调用 `Ingest.admitPayload` 后才成为材料。`PaneFocus` 区分 input / result / clipboard，键盘、复制、删除、运行和发送门禁都按焦点处理。
+`PanelRootView` 拼 `WorkbenchSidebar` / `WorkbenchDetail`，后者挂 `ContentStage`、确认状态、按需显示的 `RecipeChooser`、`ModelChat` 与保持终端实例的 `AIPane`。`AppSession+Workbench` 持有剪贴板焦点与入架、结果对照；历史不是 Item，调用 `Ingest.admitPayload` 后才成为材料。`PaneFocus` 区分 input / result / clipboard，键盘、复制、删除、运行和发送门禁都按焦点处理。

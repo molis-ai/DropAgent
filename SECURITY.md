@@ -1,10 +1,10 @@
 # 安全反馈
 
-DropAgent 在本机复制用户文件、读剪贴板、并可申请辅助功能 / 自动化 / 屏幕截图，以便把材料放上架子。请不要把真实密钥或私人文件贴进 Issue。
+molis-drop 在本机复制用户文件、读剪贴板、并可申请辅助功能 / 自动化 / 屏幕截图，以便把材料放上架子。请不要把真实密钥或私人文件贴进 Issue。
 
 ## 报告漏洞
 
-请用 GitHub 的 [Security Advisories](https://github.com/molis-ai/DropAgent/security/advisories/new) 私下说明：
+请用 GitHub 的 [Security Advisories](https://github.com/molis-ai/molis-drop/security/advisories/new) 私下说明：
 
 - 影响哪个版本（commit 或 `CFBundleShortVersionString`）
 - 怎么复现

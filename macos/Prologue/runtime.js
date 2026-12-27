@@ -2,7 +2,7 @@ import {createRuntime, collectRun} from "@prologue/sdk"
 import {createNativeModelHost} from "@prologue/sdk/native"
 import {ledger} from "./ledger.js"
 
-const post = (id, kind, payload={}) => window.webkit.messageHandlers.dropagent.postMessage({id,kind,v:1,...payload})
+const post = (id, kind, payload={}) => window.webkit.messageHandlers.molisDrop.postMessage({id,kind,v:1,...payload})
 const clock = () => ({wallTimeMs:Date.now(),monotonicMs:Math.floor(performance.now())})
 const deny = () => { throw new Error("HOST_CAPABILITY_MISSING") }
 const string = {type:"string",minLength:1}
@@ -75,7 +75,7 @@ function nativeHost(state, request) {
 }
 
 let live
-window.dropAgent = {
+window.molisDrop = {
   frame(id,sequence,text){
     if(live?.id!==id || !live.frame || sequence!==live.sequence) throw Error("stale")
     live.frame(text)
@@ -90,7 +90,7 @@ window.dropAgent = {
     let rt
     try {
       const host=nativeHost(state,request)
-      rt=await createRuntime({host,app:{appId:"local.dropagent",appVersion:"0.3.0"},network:{model:true},
+      rt=await createRuntime({host,app:{appId:"molis-drop",appVersion:"0.3.0"},network:{model:true},
         preset:"model-only",require:["secrets","storage","network"]})
       const entry=rt.models.register({name:id,protocol,endpoint,model,purposes:[],
         capabilities:{structuredOutput:false,promptCache:false,tools:false}})

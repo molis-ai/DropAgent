@@ -4,55 +4,26 @@ struct OnboardingView: View {
     @ObservedObject var session: AppSession
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 48) {
-                    welcome.frame(minWidth: 320, maxWidth: .infinity, alignment: .leading)
-                    route.frame(width: 244)
-                }
-                VStack(alignment: .leading, spacing: 24) {
-                    welcome
-                    route
-                }
-            }
-            HStack(spacing: 8) {
-                Image(systemName: "lock.shield")
-                    .foregroundStyle(Palette.accent)
-                Text(Copy.t("本次体验在本机完成，无需 Agent、授权或网络。", "This sample runs on your Mac. No agent, permissions, or internet needed."))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button(Copy.t("跳过引导", "Skip introduction")) { session.dismissOnboarding() }
-                    .buttonStyle(QuietButtonStyle(subtle: true))
-                    .accessibilityIdentifier("onboard-skip")
-            }
-            .font(.system(size: 11.5))
-            .foregroundStyle(Palette.muted)
+        VStack(spacing: 14) {
+            Image(nsImage: StatusIcon.image()).renderingMode(.template)
+                .resizable().frame(width: 36, height: 36).foregroundStyle(Palette.text)
+                .accessibilityHidden(true)
+            Text(Onboarding.title)
+                .font(.system(size: 25, weight: .semibold)).tracking(-0.5)
+                .foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+            Text(Onboarding.intro)
+                .font(.system(size: 14)).foregroundStyle(Palette.muted)
+                .multilineTextAlignment(.center).lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) { sampleButton; fileButton }.padding(.top, 5)
+            Button(Copy.t("跳过引导", "Skip introduction")) { session.dismissOnboarding() }
+                .buttonStyle(QuietButtonStyle(subtle: true))
+                .accessibilityIdentifier("onboard-skip")
         }
-        .padding(24)
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Copy.t("第一次使用", "First use"))
-    }
-
-    private var welcome: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(Onboarding.title)
-                .font(.system(size: 26, weight: .semibold))
-                .tracking(-0.6)
-                .foregroundStyle(Palette.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-            Text(Onboarding.intro)
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.muted)
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 440, alignment: .leading)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { sampleButton; fileButton }
-                VStack(alignment: .leading, spacing: 8) { sampleButton; fileButton }
-            }
-            .padding(.top, 8)
-        }
     }
 
     private var sampleButton: some View {
@@ -69,37 +40,7 @@ struct OnboardingView: View {
             .accessibilityIdentifier("onboard-pick")
     }
 
-    private var route: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            routeStep(1, Copy.t("添加材料", "Add a file"), Copy.t("拖入文件，或使用示例", "Drop a file or try the sample"), active: true)
-            routeStep(2, Copy.t("选择动作", "Choose an action"), Copy.t("确认范围，在副本上处理", "Review the scope, then run"))
-            routeStep(3, Copy.t("导出结果", "Export the result"), Copy.t("复制文件，或直接拖出", "Copy the file or drag it out"), last: true)
-        }
-        .accessibilityElement(children: .combine)
-    }
 
-    private func routeStep(_ number: Int, _ title: String, _ detail: String, active: Bool = false, last: Bool = false) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(spacing: 4) {
-                Text("\(number)")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(active ? Palette.onAccent : Palette.muted)
-                    .frame(width: 26, height: 26)
-                    .background(active ? Palette.accent : Palette.panel2, in: Circle())
-                if !last {
-                    Rectangle().fill(Palette.line).frame(width: 1, height: 22)
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 3)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, last ? 0 : 8)
-    }
 }
 
 struct SampleActionGuide: View {

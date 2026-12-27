@@ -1,7 +1,7 @@
 import AppKit
-import DropAgentIngest
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropIngest
+import MolisDropPasteboard
+import MolisDropShelf
 import Foundation
 
 extension AppSession {
@@ -111,7 +111,7 @@ extension AppSession {
         panel.allowsMultipleSelection = true
         panel.canCreateDirectories = false
         panel.prompt = Copy.t("加入", "Add")
-        panel.message = Copy.t("选择要放到架子上的文件或文件夹。原件不动。", "Choose files or folders to put on the shelf. Originals stay put.")
+        panel.message = Copy.t("选择要放入工作区的文件或文件夹。原件不动。", "Choose files or folders to put in the workspace. Originals stay put.")
         let urls = OpenPanelHost.run(panel)
         onPanelInteraction?()
         guard urls.isEmpty == false else { return }
@@ -246,7 +246,7 @@ extension AppSession {
         finishExternalDrag()
     }
 
-    private func prepareWheelChat(_ ids: [ItemID]) {
+    func prepareWheelChat(_ ids: [ItemID]) {
         guard flushStageEdit() else { return }
         shelf.setSelection(Set(ids))
         paneFocus = .input

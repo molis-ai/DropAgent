@@ -2,31 +2,31 @@
 import PackageDescription
 
 let package = Package(
-    name: "DropAgent",
+    name: "molis-drop",
     platforms: [.macOS(.v14)],
     // MIT. See LICENSE and NOTICE in the repository root.
     products: [
-        .library(name: "DropAgentShelf", targets: ["DropAgentShelf"]),
-        .library(name: "DropAgentIngest", targets: ["DropAgentIngest"]),
-        .library(name: "DropAgentCapture", targets: ["DropAgentCapture"]),
-        .library(name: "DropAgentAgent", targets: ["DropAgentAgent"]),
-        .library(name: "DropAgentJob", targets: ["DropAgentJob"]),
-        .library(name: "DropAgentTUI", targets: ["DropAgentTUI"]),
-        .library(name: "DropAgentPasteboard", targets: ["DropAgentPasteboard"]),
-        .executable(name: "DropAgent", targets: ["DropAgent"]),
-        .executable(name: "DropAgentCheck", targets: ["DropAgentCheck"]),
+        .library(name: "MolisDropShelf", targets: ["MolisDropShelf"]),
+        .library(name: "MolisDropIngest", targets: ["MolisDropIngest"]),
+        .library(name: "MolisDropCapture", targets: ["MolisDropCapture"]),
+        .library(name: "MolisDropRuntime", targets: ["MolisDropRuntime"]),
+        .library(name: "MolisDropJob", targets: ["MolisDropJob"]),
+        .library(name: "MolisDropTUI", targets: ["MolisDropTUI"]),
+        .library(name: "MolisDropPasteboard", targets: ["MolisDropPasteboard"]),
+        .executable(name: "molis-drop", targets: ["MolisDrop"]),
+        .executable(name: "MolisDropCheck", targets: ["MolisDropCheck"]),
     ],
     dependencies: [
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", from: "1.2.0"),
     ],
     targets: [
         .target(
-            name: "DropAgentShelf",
-            path: "Packages/DropAgentShelf/Sources"
+            name: "MolisDropShelf",
+            path: "Packages/MolisDropShelf/Sources"
         ),
         .target(
-            name: "DropAgentCapture",
-            path: "Packages/DropAgentCapture/Sources",
+            name: "MolisDropCapture",
+            path: "Packages/MolisDropCapture/Sources",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("ApplicationServices"),
@@ -35,19 +35,19 @@ let package = Package(
             ]
         ),
         .target(
-            name: "DropAgentIngest",
-            dependencies: ["DropAgentShelf", "DropAgentCapture"],
-            path: "Packages/DropAgentIngest/Sources",
+            name: "MolisDropIngest",
+            dependencies: ["MolisDropShelf", "MolisDropCapture"],
+            path: "Packages/MolisDropIngest/Sources",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
         .target(
-            name: "DropAgentAgent",
-            path: "Packages/DropAgentAgent/Sources"
+            name: "MolisDropRuntime",
+            path: "Packages/MolisDropRuntime/Sources"
         ),
         .target(
-            name: "DropAgentJob",
-            dependencies: ["DropAgentShelf", "DropAgentAgent"],
-            path: "Packages/DropAgentJob/Sources",
+            name: "MolisDropJob",
+            dependencies: ["MolisDropShelf", "MolisDropRuntime"],
+            path: "Packages/MolisDropJob/Sources",
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("ImageIO"),
@@ -56,42 +56,42 @@ let package = Package(
             ]
         ),
         .target(
-            name: "DropAgentTUI",
-            dependencies: ["DropAgentShelf", "DropAgentAgent"],
-            path: "Packages/DropAgentTUI/Sources"
+            name: "MolisDropTUI",
+            dependencies: ["MolisDropShelf", "MolisDropRuntime"],
+            path: "Packages/MolisDropTUI/Sources"
         ),
         .target(
-            name: "DropAgentPasteboard",
-            dependencies: ["DropAgentShelf"],
-            path: "Packages/DropAgentPasteboard/Sources",
+            name: "MolisDropPasteboard",
+            dependencies: ["MolisDropShelf"],
+            path: "Packages/MolisDropPasteboard/Sources",
             linkerSettings: [.linkedFramework("AppKit")]
         ),
         .executableTarget(
-            name: "DropAgentCheck",
+            name: "MolisDropCheck",
             dependencies: [
-                "DropAgentShelf",
-                "DropAgentIngest",
-                "DropAgentCapture",
-                "DropAgentAgent",
-                "DropAgentJob",
-                "DropAgentTUI",
-                "DropAgentPasteboard",
+                "MolisDropShelf",
+                "MolisDropIngest",
+                "MolisDropCapture",
+                "MolisDropRuntime",
+                "MolisDropJob",
+                "MolisDropTUI",
+                "MolisDropPasteboard",
             ],
             path: "Check"
         ),
         .executableTarget(
-            name: "DropAgent",
+            name: "MolisDrop",
             dependencies: [
-                "DropAgentShelf",
-                "DropAgentIngest",
-                "DropAgentAgent",
-                "DropAgentJob",
-                "DropAgentTUI",
-                "DropAgentPasteboard",
+                "MolisDropShelf",
+                "MolisDropIngest",
+                "MolisDropRuntime",
+                "MolisDropJob",
+                "MolisDropTUI",
+                "MolisDropPasteboard",
                 .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             path: "App",
-            exclude: ["Info.plist", "DropAgent.entitlements"],
+            exclude: ["Info.plist", "molis-drop.entitlements"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),

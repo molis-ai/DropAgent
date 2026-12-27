@@ -1,6 +1,6 @@
 # 模块：Shelf
 
-包：`DropAgentShelf`
+包：`MolisDropShelf`
 
 ## 做什么
 

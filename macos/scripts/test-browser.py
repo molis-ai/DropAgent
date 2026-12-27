@@ -58,13 +58,13 @@ def main():
     if args.live_markdown:
         if args.full or args.browser:
             parser.error("The live article check runs independently")
-        run = pathlib.Path(tempfile.mkdtemp(prefix="dropagent-article-"))
+        run = pathlib.Path(tempfile.mkdtemp(prefix="molis-drop-article-"))
         print("artifacts=" + str(run), flush=True)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Article) as httpd:
             httpd.loaded = threading.Event()
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
-            env = dict(os.environ, DROPAGENT_ROOT=str(run / "workspace"),
-                       DROPAGENT_TEST_PAGE=f"http://127.0.0.1:{httpd.server_port}/article",
+            env = dict(os.environ, MOLIS_DROP_ROOT=str(run / "workspace"),
+                       MOLIS_DROP_TEST_PAGE=f"http://127.0.0.1:{httpd.server_port}/article",
                        TMPDIR=str(run) + "/")
             try:
                 subprocess.run([str(args.executable.resolve()), "--e2e", "--background", "--live-runtime",
@@ -79,10 +79,10 @@ def main():
     if info["CFBundleIdentifier"].lower() not in ("com.google.chrome.for.testing", "org.chromium.chromium"):
         parser.error("Supply a dedicated test browser bundle")
     browser = contents / "MacOS" / info["CFBundleExecutable"]
-    run = pathlib.Path(tempfile.mkdtemp(prefix="dropagent-browser-"))
+    run = pathlib.Path(tempfile.mkdtemp(prefix="molis-drop-browser-"))
     print("artifacts=" + str(run), flush=True)
     env = os.environ.copy()
-    for name in ("CODEX_HOME", "GEMINI_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "DROPAGENT_ROOT"):
+    for name in ("CODEX_HOME", "GEMINI_CONFIG_DIR", "CLAUDE_CONFIG_DIR", "MOLIS_DROP_ROOT"):
         folder = run / name
         folder.mkdir(mode=0o700)
         env[name] = str(folder)
@@ -100,7 +100,7 @@ def main():
         try:
             if not httpd.loaded.wait(50) or chrome.poll() is not None:
                 raise SystemExit("Test browser did not open the local article")
-            env.update(DROPAGENT_CAPTURE_PID=str(chrome.pid), DROPAGENT_TEST_PAGE=page)
+            env.update(MOLIS_DROP_CAPTURE_PID=str(chrome.pid), MOLIS_DROP_TEST_PAGE=page)
             # Wait for the AX tree and initial frame, then pin this specific process.
             threading.Event().wait(1.5)
             mode = "--e2e" if args.full else "--capture"
@@ -108,7 +108,7 @@ def main():
             if process.returncode:
                 raise SystemExit(process.returncode)
             if not args.full:
-                inbox = run / "DROPAGENT_ROOT" / "Inbox"
+                inbox = run / "MOLIS_DROP_ROOT" / "Inbox"
                 bodies = list(inbox.glob("*/page.md"))
                 if len(bodies) != 1 or "7319" not in bodies[0].read_text():
                     raise SystemExit("Article not delivered")

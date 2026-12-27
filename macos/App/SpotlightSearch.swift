@@ -81,7 +81,7 @@ final class SpotlightSearch: ObservableObject {
         let gen = generation
         gathering = true
         let test = CommandLine.arguments.contains("--e2e") || CommandLine.arguments.contains("--preview")
-        let roots = test ? [DropAgentPaths.root.appendingPathComponent("SearchBox")] : Self.defaultRoots()
+        let roots = test ? [MolisDropPaths.root.appendingPathComponent("SearchBox")] : Self.defaultRoots()
         let index = test ? roots.first : FileManager.default.homeDirectoryForCurrentUser
         let lookup = Task.detached(priority: .userInitiated) {
             SpotlightSearch.collect(query: raw, roots: roots, indexRoot: index)

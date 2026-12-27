@@ -1,5 +1,5 @@
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 import SwiftUI
 
 struct SettingsActions: View {

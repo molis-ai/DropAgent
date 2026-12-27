@@ -12,7 +12,7 @@ struct HeaderSearchField: View {
                 .foregroundStyle(Palette.faint)
                 .accessibilityHidden(true)
             TextField(
-                Copy.t("搜索或添加文件", "Filter or add files"),
+                Copy.t("搜索工作区", "Search workspace"),
                 text: Binding(
                     get: { session.spotlight.text },
                     set: { session.updateShelfQuery($0) }
@@ -60,6 +60,14 @@ struct HeaderSearchMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(Copy.t("从本机添加", "Add from this Mac")).font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Text(session.visibleItems.isEmpty && session.visibleResults.isEmpty && session.visibleClips.isEmpty
+                     ? Copy.t("↩ 添加首项", "↩ Add first match") : Copy.t("↩ 选择工作区首项", "↩ Select workspace match"))
+                    .font(.system(size: 11)).foregroundStyle(Palette.muted)
+            }.padding(12)
+            Divider()
             if session.spotlight.gathering && session.spotlight.hits.isEmpty {
                 Text(Copy.t("正在搜索…", "Searching…"))
                     .font(.system(size: 12))

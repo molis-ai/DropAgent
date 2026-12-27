@@ -1,4 +1,4 @@
-import DropAgentAgent
+import MolisDropRuntime
 import SwiftUI
 
 struct PanelHeader: View {
@@ -8,28 +8,26 @@ struct PanelHeader: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Text("D").font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Palette.panel2).frame(width: 20, height: 20)
-                    .background(Palette.accent, in: RoundedRectangle(cornerRadius: 5))
-            Text("DropAgent")
-                .font(.system(size: 13, weight: .semibold))
-                .tracking(-0.3)
-                .fixedSize()
+            Image(nsImage: StatusIcon.image()).renderingMode(.template)
+                .foregroundStyle(Palette.text).padding(.leading, 17).accessibilityHidden(true)
+            Text("molis-drop")
+                .font(.system(size: 16, weight: .semibold))
+                .tracking(-0.5).fixedSize()
                 .foregroundStyle(Palette.text)
+                .padding(.leading, 7)
                 .accessibilityAddTraits(.isHeader)
-                WindowDragHandle().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+            if !session.settingsOpen && !session.showsSetupCard {
+                Button {
+                    session.onPanelInteraction?()
+                    if session.directoryVisible { session.spotlight.setText("") }
+                    session.directoryVisible.toggle()
+                } label: { Image(systemName: "sidebar.left").font(.system(size: 14)) }
+                    .buttonStyle(IconButtonStyle())
+                    .padding(.leading, 21)
+                    .help(session.directoryVisible ? Copy.t("收起目录", "Hide sidebar") : Copy.t("展开目录", "Show sidebar"))
+                    .accessibilityIdentifier("toggle-directory")
             }
-            .padding(.leading, 19).frame(width: LivePanelChrome.sidebarWidth)
-            HStack(spacing: 12) {
-                Text(location).foregroundStyle(Palette.muted).fixedSize()
-                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Palette.muted)
-                Text(selectionTitle).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle)
-            }.font(.system(size: 12)).padding(.leading, 20)
-            WindowDragHandle()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .layoutPriority(0)
-                .accessibilityHidden(true)
+            WindowDragHandle().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
             statusChip.padding(.trailing, 8)
             Button {
                 session.onPanelInteraction?()
@@ -37,7 +35,7 @@ struct PanelHeader: View {
             } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: session.settingsOpen ? "gearshape.fill" : "gearshape")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                     if session.gearNeedsAttention && session.settingsOpen == false {
                         Circle()
                             .fill(Palette.warning)
@@ -49,7 +47,7 @@ struct PanelHeader: View {
             }
             .buttonStyle(IconButtonStyle(selected: session.settingsOpen))
             .accessibilityLabel(Copy.t("设置", "Settings"))
-            .accessibilityHint(Copy.t("管理权限、动作、Agent 和外观", "Manage permissions, actions, agents, and appearance"))
+            .accessibilityHint(Copy.t("管理 AI 来源、动作、权限和外观", "Manage AI sources, actions, permissions and appearance"))
             .accessibilityIdentifier("settings")
             Button(action: onMinimize) {
                 Image(systemName: "minus")
@@ -71,21 +69,6 @@ struct PanelHeader: View {
         .background(Palette.panel2)
     }
 
-    private var location: String {
-        if session.settingsOpen { return Copy.t("设置", "Settings") }
-        switch session.paneFocus {
-        case .input: return Copy.t("材料", "Materials")
-        case .result: return Copy.t("生成结果", "Results")
-        case .clipboard: return Copy.t("剪贴板", "Clipboard")
-        }
-    }
-
-    private var selectionTitle: String {
-        if session.settingsOpen { return "DropAgent" }
-        if session.paneFocus == .clipboard { return session.selectedClipboard?.title ?? Copy.t("历史记录", "History") }
-        return session.stagedItem?.title ?? Copy.t("工作区", "Workspace")
-    }
-
     @ViewBuilder
     private var statusChip: some View {
         let missing: String = {
@@ -103,15 +86,15 @@ struct PanelHeader: View {
                 ? Copy.t("\(session.tuiTitle) 已选中", "\(session.tuiTitle) selected")
                 : missing
         let symbol = session.isCapturing ? "dot.radiowaves.left.and.right"
-            : session.currentModel != nil ? "bubble.left.and.text.bubble.right" : session.hasAgent ? "terminal" : "plus.circle"
+            : session.currentModel != nil ? "cube" : session.hasAgent ? "terminal" : "plus.circle"
         let chip = HStack(spacing: 6) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Palette.tty)
+                .foregroundStyle(Palette.text)
                 .accessibilityHidden(true)
-            Text(label)
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.muted)
+            Text(label).lineLimit(1).truncationMode(.middle)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.text)
             if session.isCapturing == false {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
@@ -142,7 +125,7 @@ struct PanelHeader: View {
             .disabled(session.machineBusy)
             .menuIndicator(.hidden)
             .buttonStyle(.plain)
-            .help(Copy.t("选择终端", "Choose terminal"))
+            .help(Copy.t("选择 AI 来源", "Choose AI source"))
             .accessibilityHint(Copy.t("选择模型或终端", "Choose a model or terminal"))
         }
     }
@@ -154,8 +137,7 @@ struct PanelHeader: View {
             Divider()
         }
         Button(Copy.t("使用自己的模型…", "Use your own model…")) {
-            session.settingsSection = .machine
-            session.settingsOpen = true
+            session.addOwnModel()
         }
         Divider()
         ForEach(session.models) { model in
@@ -167,18 +149,17 @@ struct PanelHeader: View {
             engineMenuButton(engine)
         }
         Divider()
-        Button(Copy.t("重新检测", "Check again")) {
-            session.refreshPresence(force: true, refreshHelp: true)
-        }.disabled(session.probingRuntime)
-        Button(Copy.t("管理 Agent…", "Manage agents…")) {
-            session.settingsSection = .machine
-            session.settingsOpen = true
-        }
-        Button(Copy.t("指定可执行文件…", "Choose executable…")) { session.pickTUIExecutable() }
-            .disabled(session.tuiProcessRunning)
-        ForEach(AgentEngine.allCases) { engine in
-            Button(Copy.t("如何安装 \(engine.shortTitle)", "How to install \(engine.shortTitle)")) {
-                session.openTUIInstall(engine)
+        Button(Copy.t("管理 AI 来源…", "Manage AI sources…")) { session.configureAI() }
+        Menu(Copy.t("外部 CLI", "External CLIs")) {
+            Button(Copy.t("重新检测", "Check again")) {
+                session.refreshPresence(force: true, refreshHelp: true)
+            }.disabled(session.probingRuntime)
+            Button(Copy.t("指定可执行文件…", "Choose executable…")) { session.pickTUIExecutable() }
+                .disabled(session.tuiProcessRunning)
+            ForEach(AgentEngine.allCases) { engine in
+                Button(Copy.t("如何安装 \(engine.shortTitle)", "How to install \(engine.shortTitle)")) {
+                    session.openTUIInstall(engine)
+                }
             }
         }
     }

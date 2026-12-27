@@ -1,88 +1,147 @@
 import AppKit
-import DropAgentShelf
-import DropAgentJob
+import MolisDropShelf
+import MolisDropJob
 import SwiftUI
 
 struct WorkbenchDetail: View {
     @ObservedObject var session: AppSession
+    @State private var readingSource = false
+    @State private var sourceIndex = 0
+
+    private var chat: Bool { session.currentModel != nil && session.showsFloat }
+    private var reviewing: Bool { session.paneFocus == .input && session.showsRunConfirmation && !session.showsFloat }
+    private var originals: [Item] {
+        if reviewing { return session.confirmedItems }
+        if session.paneFocus == .result { return session.selectedResults.map { $0.takeawayItem() } }
+        return session.paneFocus == .input ? session.selectedItems : []
+    }
 
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                if session.paneFocus == .result, let result = session.selectedResult, result.output != nil {
-                    resultTools(result)
-                    if let usage = result.modelUsage {
-                        HStack {
-                            Text(usage.label)
-                            if result.recipe == RecipeID.redact.fullTitle {
-                                Text(Copy.t("分享前请逐项核对脱敏范围。","Check the redactions before sharing."))
-                            }
-                        }.font(.caption).foregroundStyle(Palette.muted).padding(.horizontal,14)
-                    }
-                    if let reason = result.failureReason {
-                        HStack {
-                            Text(Copy.jobMessage(reason)).font(.system(size: 12)).foregroundStyle(Palette.warning)
-                            Spacer()
-                            Button(Copy.t("返回材料重试", "Retry from materials")) { session.reselectResultSources(result) }.buttonStyle(QuietButtonStyle(subtle: true))
-                        }.padding(10)
-                    }
-                    if let receipt = session.lastExport, receipt.ids == session.selectedResults.map(\.id) {
-                        HStack {
-                            Text(Copy.t("已导出到 ", "Exported to ") + (receipt.files.first?.deletingLastPathComponent().lastPathComponent ?? ""))
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button(Copy.t("在访达中显示", "Show in Finder")) {
-                                NSWorkspace.shared.activateFileViewerSelecting(receipt.files)
-                            }.buttonStyle(QuietButtonStyle(subtle: true))
-                            Button { session.lastExport = nil } label: { Image(systemName: "xmark") }
-                                .buttonStyle(QuietButtonStyle(subtle: true))
-                                .accessibilityLabel(Copy.t("关闭导出提示", "Dismiss export notice"))
-                        }.font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 16)
-                            .accessibilityIdentifier("export-receipt")
-                    } else if session.guidedSample != nil && result.status != .failed {
-                        HStack {
-                            Text(Copy.t("新文件已生成 · 可以复制文件或拖出", "File ready · Copy it or drag it out"))
-                            Spacer()
-                            Button(Copy.t("完成引导", "Finish guide")) { session.dismissFirstActionHint() }
-                                .buttonStyle(QuietButtonStyle(subtle: true)).accessibilityIdentifier("onboard-result-dismiss")
-                        }.font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 16).accessibilityIdentifier("onboard-result")
-                    }
-                }
-                preview
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
-                if session.otherOpen || session.canOpenTerminalTab {
-                    AIPane(session: session)
-                        .frame(height: session.showsFloat ? chatHeight(in: geometry.size.height) : 0)
-                        .clipped().opacity(session.showsFloat ? 1 : 0)
-                        .allowsHitTesting(session.showsFloat).accessibilityHidden(!session.showsFloat)
+                if readingSource && (reviewing || chat) && !originals.isEmpty {
+                    sourceReader
+                } else if chat {
+                    ModelChat(session: session, showSource: originals.isEmpty ? nil : { openSource() })
                         .background(AccessibleID(identifier: "ai-pane").frame(width: 0, height: 0))
+                } else {
+                    workspace(size: geometry.size)
                 }
-                if showsTaskDrawer {
-                    Divider().overlay(Palette.line)
-                    ScrollView {
-                        if session.shortcutDraft != nil { ShortcutComposer(session: session) }
-                        else { WorkPane(session: session) }
-                    }
-                    .frame(maxHeight: min(310, geometry.size.height * 0.5))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("task-drawer")
-                    if session.shortcutDraft != nil {
-                        ShortcutComposerActions(session: session)
-                            .padding(.horizontal, 16).padding(.vertical, 6)
-                    } else if session.showsRunConfirmation {
-                        RecipeConfirmationActions(session: session)
-                            .padding(.horizontal, 16).padding(.vertical, 6)
-                    }
-                }
-                Divider().overlay(Palette.line)
-                RecipeChooser(session: session)
-                    .padding(.horizontal, 13).padding(.vertical, 8)
-                    .background(Palette.panel)
             }
         }
+        .onChange(of: session.otherOpen) { readingSource = false }
+        .onChange(of: session.showsRunConfirmation) { readingSource = false }
+        .onChange(of: session.paneFocus) { readingSource = false }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workbench-detail")
+    }
+
+    private func openSource() {
+        sourceIndex = 0
+        readingSource = true
+    }
+
+    private var sourceReader: some View {
+        let items = originals
+        return VStack(spacing: 0) {
+            HStack {
+                Button { readingSource = false } label: {
+                    Label(reviewing ? Copy.t("返回确认", "Back to review") : Copy.t("返回对话", "Back to chat"), systemImage: "chevron.left")
+                }.buttonStyle(QuietButtonStyle(subtle: true)).accessibilityIdentifier("return-from-source")
+                Spacer()
+                if items.count > 1 {
+                    Picker(Copy.t("原文", "Source"), selection: $sourceIndex) {
+                        ForEach(items.indices, id: \.self) { i in Text(items[i].title).tag(i) }
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }.padding(.horizontal, 12).padding(.top, 6)
+            if let item = items.indices.contains(sourceIndex) ? items[sourceIndex] : items.first {
+                ContentStage(item: item, session: session, readOnly: true)
+            }
+        }
+    }
+
+    @ViewBuilder private func workspace(size: CGSize) -> some View {
+        if session.paneFocus == .result, let result = session.selectedResult, result.output != nil {
+            if let usage = result.modelUsage {
+                HStack {
+                    Text(usage.label)
+                    if result.recipe == RecipeID.redact.fullTitle {
+                        Text(Copy.t("分享前请逐项核对脱敏范围。","Check the redactions before sharing."))
+                    }
+                }.font(.caption).foregroundStyle(Palette.muted).padding(.horizontal,14)
+            }
+            if let reason = result.failureReason {
+                HStack {
+                    Text(Copy.jobMessage(reason)).font(.system(size: 12)).foregroundStyle(Palette.warning)
+                    Spacer()
+                    Button(Copy.t("返回材料重试", "Retry from materials")) { session.reselectResultSources(result) }.buttonStyle(QuietButtonStyle(subtle: true))
+                }.padding(10)
+            }
+            if let receipt = session.lastExport, receipt.ids == session.selectedResults.map(\.id) {
+                HStack {
+                    Text(Copy.t("已导出到 ", "Exported to ") + (receipt.files.first?.deletingLastPathComponent().lastPathComponent ?? ""))
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button(Copy.t("在访达中显示", "Show in Finder")) {
+                        NSWorkspace.shared.activateFileViewerSelecting(receipt.files)
+                    }.buttonStyle(QuietButtonStyle(subtle: true))
+                    Button { session.lastExport = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(QuietButtonStyle(subtle: true))
+                        .accessibilityLabel(Copy.t("关闭导出提示", "Dismiss export notice"))
+                }.font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 16)
+                    .accessibilityIdentifier("export-receipt")
+            } else if session.guidedSample != nil && result.status != .failed {
+                HStack {
+                    Text(Copy.t("新文件已生成 · 可以复制文件或拖出", "File ready · Copy it or drag it out"))
+                    Spacer()
+                    Button(Copy.t("完成引导", "Finish guide")) { session.dismissFirstActionHint() }
+                        .buttonStyle(QuietButtonStyle(subtle: true)).accessibilityIdentifier("onboard-result-dismiss")
+                }.font(.system(size: 12)).foregroundStyle(Palette.muted).padding(.horizontal, 16).accessibilityIdentifier("onboard-result")
+            }
+        }
+        let compactReview = reviewing && size.height < 435
+        if !compactReview {
+            preview.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        if session.currentModel == nil && (session.otherOpen || session.canOpenTerminalTab) {
+            AIPane(session: session)
+                .frame(height: session.showsFloat ? chatHeight(in: size.height) : 0)
+                .clipped().opacity(session.showsFloat ? 1 : 0)
+                .allowsHitTesting(session.showsFloat).accessibilityHidden(!session.showsFloat)
+                .background(AccessibleID(identifier: "ai-pane").frame(width: 0, height: 0))
+        }
+        if showsTaskDrawer {
+            VStack(spacing: 0) {
+                ScrollView {
+                    if session.shortcutDraft != nil { ShortcutComposer(session: session) }
+                    else { WorkPane(session: session) }
+                }
+                .frame(maxHeight: compactReview ? .infinity : min(314, size.height * (reviewing ? 0.54 : 0.46)))
+                .fixedSize(horizontal: false, vertical: !compactReview)
+                .accessibilityIdentifier("task-drawer")
+                if session.shortcutDraft != nil {
+                    ShortcutComposerActions(session: session)
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                } else if reviewing {
+                    RecipeConfirmationActions(session: session, showSource: openSource)
+                        .padding(.horizontal, 16).padding(.vertical, 9)
+                }
+            }
+            .padding(.top, 4)
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Palette.line))
+            .padding(12)
+        }
+        if !session.showsFloat, session.paneFocus == .result, let result = session.selectedResult, result.output != nil {
+            Divider().overlay(Palette.line)
+            resultTools(result)
+        } else if !reviewing && session.shortcutDraft == nil && !session.showsOnboarding
+                    && session.paneFocus != .clipboard && !session.showsFloat && session.runningItems.isEmpty {
+            Divider().overlay(Palette.line)
+            RecipeChooser(session: session)
+                .padding(.horizontal, 13).padding(.vertical, 9)
+                .background(Palette.panel)
+        }
     }
 
     private var showsTaskDrawer: Bool {
@@ -91,7 +150,6 @@ struct WorkbenchDetail: View {
     }
 
     private func chatHeight(in total: CGFloat) -> CGFloat {
-        if session.currentModel != nil { return min(440,total * 0.70) }
         return showsTaskDrawer ? min(160, total * 0.28) : min(280, total * 0.48)
     }
 
@@ -124,7 +182,7 @@ struct WorkbenchDetail: View {
         } else if let item = session.stagedItem {
             ContentStage(item: item, session: session)
         } else if session.showsOnboarding {
-            ScrollView { OnboardingView(session: session).padding(.top, 30) }
+            OnboardingView(session: session)
         } else {
             VStack(spacing: 12) {
                 Image(systemName: "doc.text.magnifyingglass").font(.system(size: 32, weight: .ultraLight)).foregroundStyle(Palette.muted)
@@ -159,26 +217,28 @@ struct WorkbenchDetail: View {
                     .font(.system(size: 12)).foregroundStyle(Palette.muted)
             }
             Button { session.toggleComparison() } label: {
-                Label(Copy.t("对照原文", "Compare source"), systemImage: "rectangle.split.2x1")
+                Label(session.comparingResult ? Copy.t("结束对照", "End comparison") : Copy.t("对照原文", "Compare source"), systemImage: "rectangle.split.2x1")
             }.buttonStyle(QuietButtonStyle(selected: session.comparingResult))
             .accessibilityIdentifier("compare-result")
             .background(AccessibleID(identifier: "compare-result").frame(width: 0, height: 0))
             Spacer(minLength: 0)
+            Button { session.importSelectedResults() } label: { Label(Copy.t("用作材料", "Use as input"), systemImage: "tray.and.arrow.down") }
+                .accessibilityIdentifier("import-result")
+                .background(AccessibleID(identifier: "import-result").frame(width: 0, height: 0))
             Button { session.copySelected() } label: { Label(session.copiedID?.rawValue == result.id.rawValue ? Copy.t("已复制", "Copied") : session.selectedResults.count > 1 ? Copy.t("复制所选", "Copy selection") : Copy.t("复制文件", "Copy file"), systemImage: "doc.on.doc") }
                 .accessibilityIdentifier("take-copy")
             Button { session.saveSelectedResults() } label: {
                 Label(session.savingResults ? Copy.t("导出中…", "Exporting…") : Copy.t("导出到…", "Export to…"), systemImage: "square.and.arrow.up")
             }
             .disabled(session.savingResults)
+            .buttonStyle(PrimaryButtonStyle())
             .accessibilityIdentifier("export-results")
-            Button { session.importSelectedResults() } label: { Label(Copy.t("用作材料", "Use as input"), systemImage: "tray.and.arrow.down") }
-                .accessibilityIdentifier("import-result")
-                .background(AccessibleID(identifier: "import-result").frame(width: 0, height: 0))
+
         }
         .buttonStyle(QuietButtonStyle()).disabled(result.output == nil)
         .lineLimit(1)
         .minimumScaleFactor(0.85)
-        .padding(.horizontal, 10).frame(height: 42)
+        .padding(.horizontal, 12).frame(height: 52)
     }
 }
 

@@ -1,6 +1,6 @@
 import AppKit
 import CoreText
-import DropAgentShelf
+import MolisDropShelf
 
 /// A selectable-text PDF. Admission and extraction use the normal product paths.
 enum OnboardingSample {
@@ -39,8 +39,8 @@ enum OnboardingSample {
     }
 
     static func contains(_ item: Item) -> Bool {
-        let sampleRoot = DropAgentPaths.root.appendingPathComponent("Samples", isDirectory: true).standardizedFileURL.path + "/"
-        return item.kind == .pdf && item.title == Onboarding.sampleFileName
+        let sampleRoot = MolisDropPaths.root.appendingPathComponent("Samples", isDirectory: true).standardizedFileURL.path + "/"
+        return item.kind == .pdf && [Onboarding.sampleFileName, "DropAgent Sample.pdf"].contains(item.title)
             && item.sourceURL.standardizedFileURL.path.hasPrefix(sampleRoot)
     }
 }

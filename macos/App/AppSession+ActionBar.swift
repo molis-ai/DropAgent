@@ -1,6 +1,6 @@
 import AppKit
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 extension AppSession {

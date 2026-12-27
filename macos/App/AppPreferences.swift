@@ -205,7 +205,7 @@ struct AppPreferences: Codable, Equatable {
     }
 
     static func load() -> AppPreferences {
-        guard let data = try? Data(contentsOf: DropAgentPaths.prefsFile),
+        guard let data = try? Data(contentsOf: MolisDropPaths.prefsFile),
               let decoded = try? JSONDecoder().decode(AppPreferences.self, from: data)
         else { return .default }
         return decoded
@@ -213,6 +213,6 @@ struct AppPreferences: Codable, Equatable {
 
     @discardableResult
     func save() -> Bool {
-        DropAgentPaths.save(self, to: DropAgentPaths.prefsFile)
+        MolisDropPaths.save(self, to: MolisDropPaths.prefsFile)
     }
 }

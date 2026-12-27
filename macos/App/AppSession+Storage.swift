@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentIngest
+import MolisDropIngest
 import Foundation
 
 enum SaveIssue: Int, Hashable {
@@ -39,17 +39,17 @@ extension AppSession {
     }
 
     func savePreferences() {
-        setSaveIssue(.preferences, protectedFiles.contains(DropAgentPaths.prefsFile) || !prefs.save())
+        setSaveIssue(.preferences, protectedFiles.contains(MolisDropPaths.prefsFile) || !prefs.save())
     }
 
     func saveRuntimePreferences() {
-        let file = DropAgentPaths.settingsFile
-        setSaveIssue(.runtime, protectedFiles.contains(file) || !DropAgentPaths.save(settings, to: file))
+        let file = MolisDropPaths.settingsFile
+        setSaveIssue(.runtime, protectedFiles.contains(file) || !MolisDropPaths.save(settings, to: file))
     }
 
     func saveOnboarding() {
         do {
-            try Data("1".utf8).write(to: DropAgentPaths.onboardedFile, options: .atomic)
+            try Data("1".utf8).write(to: MolisDropPaths.onboardedFile, options: .atomic)
             setSaveIssue(.onboarding, false)
         } catch { setSaveIssue(.onboarding, true) }
     }

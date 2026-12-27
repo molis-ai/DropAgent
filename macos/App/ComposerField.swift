@@ -6,6 +6,7 @@ struct ComposerField: NSViewRepresentable {
     @Binding var focused: Bool
     var placeholder: String
     var enabled: Bool
+    var modelName: String? = nil
     var onSubmit: () -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -17,18 +18,21 @@ struct ComposerField: NSViewRepresentable {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 12)
+        field.font = .systemFont(ofSize: modelName == nil ? 12 : 14)
         field.delegate = context.coordinator
-        field.lineBreakMode = .byTruncatingTail
-        field.cell?.usesSingleLineMode = true
-        field.cell?.wraps = false
-        field.cell?.isScrollable = true
-        field.setAccessibilityLabel(Copy.t("写给终端", "Write to terminal"))
+        let multiline = modelName != nil
+        field.lineBreakMode = multiline ? .byWordWrapping : .byTruncatingTail
+        field.cell?.usesSingleLineMode = !multiline
+        field.cell?.wraps = multiline
+        field.cell?.isScrollable = !multiline
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         applyChrome(field)
         return field
     }
 
     func updateNSView(_ nsView: NSTextField, context: Context) {
+        context.coordinator.multiline = modelName != nil
+        nsView.setAccessibilityLabel(modelName.map { Copy.t("写给 \($0)", "Message \($0)") } ?? Copy.t("写给终端", "Write to terminal"))
         context.coordinator.text = $text
         context.coordinator.focused = $focused
         context.coordinator.onSubmit = onSubmit
@@ -42,6 +46,14 @@ struct ComposerField: NSViewRepresentable {
         (nsView as? ComposerTextField)?.focusRequested = focused && enabled
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        guard modelName != nil, let width = proposal.width, width > 10, width.isFinite else { return nil }
+        let bounds = (text + " " as NSString).boundingRect(with: NSSize(width: width - 6, height: 9999),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        return CGSize(width: width, height: min(98, max(22, ceil(bounds.height) + 4)))
+    }
+
     private func applyChrome(_ field: NSTextField) {
         field.textColor = enabled ? Palette.textNS : Palette.mutedNS
         if let editor = field.currentEditor() as? NSTextView {
@@ -51,13 +63,14 @@ struct ComposerField: NSViewRepresentable {
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 12),
+                .font: NSFont.systemFont(ofSize: modelName == nil ? 12 : 14),
                 .foregroundColor: Palette.faintNS,
             ]
         )
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
+        var multiline = false
         var text: Binding<String>
         var focused: Binding<Bool>
         var onSubmit: () -> Void
@@ -87,8 +100,14 @@ struct ComposerField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            guard commandSelector == #selector(NSResponder.insertNewline(_:)) else { return false }
-            if textView.hasMarkedText() { return false }
+            guard !textView.hasMarkedText() else { return false }
+            let enter = commandSelector == #selector(NSResponder.insertNewline(_:))
+            if multiline && (commandSelector == #selector(NSResponder.insertLineBreak(_:))
+                || (enter && NSApp.currentEvent?.modifierFlags.contains(.shift) == true)) {
+                textView.insertText("\n", replacementRange: textView.selectedRange())
+                return true
+            }
+            guard enter else { return false }
             onSubmit()
             return true
         }

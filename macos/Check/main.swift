@@ -3,23 +3,23 @@ import PDFKit
 import ApplicationServices
 import CryptoKit
 import os
-import DropAgentAgent
-import DropAgentCapture
-import DropAgentIngest
-import DropAgentJob
-import DropAgentPasteboard
-import DropAgentShelf
-import DropAgentTUI
+import MolisDropRuntime
+import MolisDropCapture
+import MolisDropIngest
+import MolisDropJob
+import MolisDropPasteboard
+import MolisDropShelf
+import MolisDropTUI
 import Foundation
 import CoreText
 import UniformTypeIdentifiers
 
-enum DropAgentCheck {
+enum MolisDropCheck {
     static func main() async {
         await MainActor.run { _ = NSApplication.shared.setActivationPolicy(.prohibited) }
         // Fixture TUIs must never import the developer's sign-in state.
         let fixtureHome = fixtureRoot.appendingPathComponent("FixtureHome", isDirectory: true)
-        setenv("DROPAGENT_ROOT", fixtureRoot.path, 1)
+        setenv("MOLIS_DROP_ROOT", fixtureRoot.path, 1)
         setenv("CODEX_HOME", fixtureHome.path, 1)
         setenv("GROK_HOME", fixtureHome.path, 1)
         do {
@@ -74,9 +74,9 @@ enum DropAgentCheck {
             catch { fail("test workspace cleanup: \(error)") }
         }
         if failures.value == 0 {
-            fputs("DropAgentCheck: all passed\n", stdout)
+            fputs("MolisDropCheck: all passed\n", stdout)
         } else {
-            fputs("DropAgentCheck: \(failures.value) failed\n", stderr)
+            fputs("MolisDropCheck: \(failures.value) failed\n", stderr)
             exit(1)
         }
     }
@@ -177,8 +177,8 @@ func expectEqual<T: Equatable>(_ a: T, _ b: T, _ message: String = "", file: Str
     if a != b { fail("\(message) \(String(describing: a)) != \(String(describing: b))", file: file, line: line) }
 }
 
-private let fixtureRoot = (ProcessInfo.processInfo.environment["DROPAGENT_ROOT"].map { URL(fileURLWithPath: $0) }
-    ?? FileManager.default.temporaryDirectory).appendingPathComponent("dropagent-check-\(UUID().uuidString)", isDirectory: true)
+private let fixtureRoot = (ProcessInfo.processInfo.environment["MOLIS_DROP_ROOT"].map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.temporaryDirectory).appendingPathComponent("molis-drop-check-\(UUID().uuidString)", isDirectory: true)
 
 private func cleanupFixtures() throws {
     let fm = FileManager.default
@@ -958,7 +958,7 @@ private func ingest() throws {
     expect(item.sourceChecksum != nil, "checksum")
     expectEqual(item.status, .idle)
 
-    let missing = ingest.admit(urls: [URL(fileURLWithPath: "/tmp/dropagent-missing-\(UUID().uuidString).pdf")])
+    let missing = ingest.admit(urls: [URL(fileURLWithPath: "/tmp/molis-drop-missing-\(UUID().uuidString).pdf")])
     expect(missing.admitted.isEmpty, "missing admitted")
     expectEqual(missing.failures.first?.error, .missingSource)
 
@@ -1494,7 +1494,7 @@ private func ingestPasteboard() throws {
     expectEqual(fromTab.first?.sourceURL.absoluteString, "https://example.com/tab")
 
     board.clearContents()
-    let missing = URL(fileURLWithPath: "/tmp/dropagent-no-such-\(UUID().uuidString).webloc")
+    let missing = URL(fileURLWithPath: "/tmp/molis-drop-no-such-\(UUID().uuidString).webloc")
     let tab = URL(string: "https://example.com/tab")!
     expect(board.writeObjects([missing as NSURL, tab as NSURL]), "write phantom webloc plus url")
     guard case .text(let mixed) = ClipboardPayload.from(pasteboard: board) else {
@@ -2561,7 +2561,7 @@ private func imageText() async throws {
 
     let root = try tempDir()
     let original = root.appendingPathComponent("shot.png")
-    let marker = "DROPAGENT-OCR-OK"
+    let marker = "MOLIS-DROP-OCR-OK"
     try pngWithText(marker).write(to: original)
     let before = try Data(contentsOf: original)
     let inbox = root.appendingPathComponent("Inbox/img", isDirectory: true)
@@ -2673,7 +2673,7 @@ private func pdfText() async throws {
 
     let root = try tempDir()
     let original = root.appendingPathComponent("note.pdf")
-    let marker = "DROPAGENT-PDF-OK"
+    let marker = "MOLIS-DROP-PDF-OK"
     let mixed = root.appendingPathComponent("mixed.pdf")
     let scan = root.appendingPathComponent("scan.pdf")
     let secure = root.appendingPathComponent("locked.pdf")
@@ -3457,7 +3457,7 @@ private func loadProviderData(_ provider: NSItemProvider, _ type: String) async 
             if let data {
                 continuation.resume(returning: data)
             } else {
-                continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 20))
+                continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 20))
             }
         }
     }
@@ -3486,7 +3486,7 @@ private func pasteboardDragLandsFile() async throws {
                 if let url {
                     continuation.resume(returning: url)
                 } else {
-                    continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 1))
+                    continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 1))
                 }
             }
             return
@@ -3497,7 +3497,7 @@ private func pasteboardDragLandsFile() async throws {
             } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                 continuation.resume(returning: url)
             } else {
-                continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 2))
+                continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 2))
             }
         }
     }
@@ -3532,7 +3532,7 @@ private func pasteboardWebFolderLands() async throws {
         if provider.canLoadObject(ofClass: URL.self) {
             _ = provider.loadObject(ofClass: URL.self) { url, error in
                 if let url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 3)) }
+                else { continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 3)) }
             }
             return
         }
@@ -3542,7 +3542,7 @@ private func pasteboardWebFolderLands() async throws {
             } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                 continuation.resume(returning: url)
             } else {
-                continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 4))
+                continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 4))
             }
         }
     }
@@ -3587,7 +3587,7 @@ private func pasteboardFolderLands() async throws {
         if provider.canLoadObject(ofClass: URL.self) {
             _ = provider.loadObject(ofClass: URL.self) { url, error in
                 if let url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 5)) }
+                else { continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 5)) }
             }
             return
         }
@@ -3597,7 +3597,7 @@ private func pasteboardFolderLands() async throws {
             } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                 continuation.resume(returning: url)
             } else {
-                continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 6))
+                continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 6))
             }
         }
     }
@@ -3631,7 +3631,7 @@ private func pasteboardClipLands() async throws {
         if provider.canLoadObject(ofClass: URL.self) {
             _ = provider.loadObject(ofClass: URL.self) { url, error in
                 if let url { continuation.resume(returning: url) }
-                else { continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 7)) }
+                else { continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 7)) }
             }
             return
         }
@@ -3641,7 +3641,7 @@ private func pasteboardClipLands() async throws {
             } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                 continuation.resume(returning: url)
             } else {
-                continuation.resume(throwing: error ?? NSError(domain: "DropAgentCheck", code: 8))
+                continuation.resume(throwing: error ?? NSError(domain: "MolisDropCheck", code: 8))
             }
         }
     }
@@ -3690,7 +3690,7 @@ private func clipHistory() throws {
     expect(store.imageData(for: imageID)?.isEmpty == false, "image blob missing")
 
     let missing = store.record(
-        ClipDraft(kind: .files, title: "gone", filePaths: ["/tmp/dropagent-missing-clip.pdf"])!
+        ClipDraft(kind: .files, title: "gone", filePaths: ["/tmp/molis-drop-missing-clip.pdf"])!
     )
     expect(missing.filesMissing, "missing file should flag")
 
@@ -4011,15 +4011,15 @@ private func appDoesNotImportCapture() throws {
     expect(files.isEmpty == false, "app sources exist")
     for file in files {
         let text = try String(contentsOf: file, encoding: .utf8)
-        expect(text.contains("import DropAgentCapture") == false, "\(file.lastPathComponent) imports Capture")
+        expect(text.contains("import MolisDropCapture") == false, "\(file.lastPathComponent) imports Capture")
     }
     let manifest = try String(contentsOf: macos.appendingPathComponent("Package.swift"), encoding: .utf8)
     let appTargets = manifest.components(separatedBy: ".executableTarget(").dropFirst().filter {
-        $0.contains("name: \"DropAgent\"") && $0.contains("path: \"App\"")
+        $0.contains("name: \"MolisDrop\"") && $0.contains("path: \"App\"")
     }
-    expect(appTargets.isEmpty == false, "DropAgent App target missing")
+    expect(appTargets.isEmpty == false, "molis-drop App target missing")
     for block in appTargets {
-        expect(block.contains("DropAgentCapture") == false, "App target depends on Capture")
+        expect(block.contains("MolisDropCapture") == false, "App target depends on Capture")
         expect(block.contains("ScreenCaptureKit") == false, "App target links ScreenCaptureKit")
     }
 }
@@ -4057,4 +4057,4 @@ private func captureFrontPageIntoShelf() async throws -> Bool {
     }
 }
 
-await DropAgentCheck.main()
+await MolisDropCheck.main()

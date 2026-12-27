@@ -1,6 +1,6 @@
 # 模块：Ingest
 
-包：`DropAgentIngest`
+包：`MolisDropIngest`
 
 ## 做什么
 
@@ -51,7 +51,7 @@ PageAdmit.setupStatus / requestTrustIfNeeded / requestAutomation / privacyTarget
 
 普通文本须整段是单个有效 HTTP(S) 网址才能抓取。先排除内部空格、换行和控制字符，再解析 URL，禁止把链接后的笔记编码进请求。浏览器的专用标签和书签格式按声明取网址。读入原生 PNG 时保留原字节，其他图片再转为 PNG。
 
-文件复制进 DropAgent 自己的 `Inbox/` 再挂到 Item，避免源文件被用户立刻删掉导致条目空指。入架时记录复制所得的校验值。普通本地文件保留 `sourceURL` 用于任务结束时再次核对原件。临时拖放文件及再利用的结果不依赖外部路径。
+文件复制进 molis-drop 自己的 `Inbox/` 再挂到 Item，避免源文件被用户立刻删掉导致条目空指。入架时记录复制所得的校验值。普通本地文件保留 `sourceURL` 用于任务结束时再次核对原件。临时拖放文件及再利用的结果不依赖外部路径。
 
 若原件在外置盘、已消失：admit 失败，不造空条目。
 

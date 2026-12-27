@@ -50,10 +50,11 @@ struct QuietButtonStyle: ButtonStyle {
 
 struct ActionButtonStyle: ButtonStyle {
     var selected = false
+    var primary = false
 
     func makeBody(configuration: Configuration) -> some View {
         PaperButtonChrome(pressed: configuration.isPressed, height: 30, hug: true,
-                          compact: true, kind: .quiet, selected: selected) {
+                          compact: true, kind: primary ? .accent : .quiet, selected: selected) {
             configuration.label
         }
     }
@@ -166,14 +167,14 @@ private struct PaperButtonChrome<Label: View>: View {
         }
         if isEnabled == false { return Palette.faint }
         if danger { return Palette.danger }
-        return selected ? Palette.accent : Palette.text
+        return Palette.text
     }
 
     private var fill: Color {
         if kind == .accent {
             guard isEnabled else { return Palette.panel2 }
-            if pressed || hovering { return Palette.accentPressed }
-            return Palette.accent
+            if pressed || hovering { return Palette.actionPressed }
+            return Palette.action
         }
         if selected && isEnabled { return Palette.panelPress }
         if pressed && isEnabled { return Palette.panelPress }

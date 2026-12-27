@@ -1,10 +1,10 @@
 # 模块：Capture
 
-包：`DropAgentCapture`
+包：`MolisDropCapture`
 
 ## 做什么
 
-读前台浏览器的 URL 和标题，或按已有 URL 取页；DropAgent **自己联网**拉 HTML，抽正文写成 `page.md`（链接按页 URL 补成绝对地址）；热键路径对可见窗口截图 `snapshot.png`，拖入/粘贴路径只用隐藏页截图。给 Ingest 用。
+读前台浏览器的 URL 和标题，或按已有 URL 取页；molis-drop **自己联网**拉 HTML，抽正文写成 `page.md`（链接按页 URL 补成绝对地址）；热键路径对可见窗口截图 `snapshot.png`，拖入/粘贴路径只用隐藏页截图。给 Ingest 用。
 
 ## 不做什么
 

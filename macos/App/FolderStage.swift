@@ -1,5 +1,5 @@
-import DropAgentIngest
-import DropAgentShelf
+import MolisDropIngest
+import MolisDropShelf
 import SwiftUI
 
 struct FolderStage: View {

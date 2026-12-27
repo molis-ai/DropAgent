@@ -1,10 +1,10 @@
 import AppKit
 import CryptoKit
-import DropAgentAgent
-import DropAgentIngest
-import DropAgentJob
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropIngest
+import MolisDropJob
+import MolisDropPasteboard
+import MolisDropShelf
 import CoreText
 import Foundation
 import SwiftUI
@@ -13,9 +13,9 @@ import UniformTypeIdentifiers
 enum AppE2E {
     @MainActor
     static func run() {
-        DropAgentPaths.prepareDiagnostics("e2e")
+        MolisDropPaths.prepareDiagnostics("e2e")
         let app = NSApplication.shared
-        app.setActivationPolicy(DropAgentPaths.offscreen ? .prohibited : .regular)
+        app.setActivationPolicy(MolisDropPaths.offscreen ? .prohibited : .regular)
         StabilityE2E.monitorOffscreen()
         let delegate = Delegate()
         app.delegate = delegate
@@ -35,9 +35,9 @@ enum AppE2E {
 
         private var window: NSWindow?
         private var hosting: PaperHostView<PanelRootView>?
-        private let uiOut = DropAgentPaths.root.appendingPathComponent("ui", isDirectory: true)
+        private let uiOut = MolisDropPaths.root.appendingPathComponent("ui", isDirectory: true)
         private var testPage: URL? {
-            guard let raw = ProcessInfo.processInfo.environment["DROPAGENT_TEST_PAGE"],
+            guard let raw = ProcessInfo.processInfo.environment["MOLIS_DROP_TEST_PAGE"],
                   let url = URL(string: raw), url.scheme == "http",
                   url.host == "127.0.0.1", url.user == nil, url.password == nil else { return nil }
             return url
@@ -46,7 +46,7 @@ enum AppE2E {
         func applicationDidFinishLaunching(_ notification: Notification) {
             // Launch Services may apply LSUIElement during launch after the
             // early policy request. Lock down diagnostics before creating UI.
-            if DropAgentPaths.offscreen {
+            if MolisDropPaths.offscreen {
                 NSApp.setActivationPolicy(.prohibited)
                 StabilityE2E.assertOffscreen()
             }
@@ -58,7 +58,7 @@ enum AppE2E {
                         // The last WebKit callback can precede the process
                         // role settling. Monitor actual activation throughout
                         // teardown and require a stable prohibited role.
-                        if DropAgentPaths.offscreen {
+                        if MolisDropPaths.offscreen {
                             var stable = 0
                             for _ in 0..<20 {
                                 try await Task.sleep(for:.milliseconds(50))
@@ -96,7 +96,7 @@ enum AppE2E {
             }
             if CommandLine.arguments.contains("--wheel-only") {
                 WheelE2E.run()
-                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
+                if MolisDropPaths.offscreen { StabilityE2E.assertOffscreen() }
                 NSApp.terminate(nil)
                 return
             }
@@ -107,7 +107,7 @@ enum AppE2E {
             ownedClipboard = clipboard
             session = AppSession(jobRunner: live ? nil : RecipeStubAgent(), dragBoard: dragBoard, clipboardBoard: clipboard)
 
-            if live && DropAgentPaths.offscreen {
+            if live && MolisDropPaths.offscreen {
                 fputs("diagnostic: headless action, no workbench created\n", stdout)
             } else {
                 let window = DiagnosticWindow(
@@ -116,14 +116,14 @@ enum AppE2E {
                     backing: .buffered,
                     defer: false
                 )
-                window.title = "DropAgent Workbench QA"
+                window.title = "molis-drop Workbench QA"
                 window.hasShadow = true
                 let host = PaperHostView(rootView: PanelRootView(session: session, onClose: {}, onMinimize: {}))
                 host.dropSession = session
                 host.frame = NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight)
                 window.contentView = host
                 Palette.applyPaperChrome(to: window, host: host)
-                if !DropAgentPaths.offscreen { window.makeKeyAndOrderFront(nil) }
+                if !MolisDropPaths.offscreen { window.makeKeyAndOrderFront(nil) }
                 self.window = window
                 self.hosting = host
             }
@@ -133,7 +133,7 @@ enum AppE2E {
             }
             Task { @MainActor [weak self] in
                 await self?.go()
-                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
+                if MolisDropPaths.offscreen { StabilityE2E.assertOffscreen() }
                 if !CommandLine.arguments.contains("--workbench-review") { NSApp.terminate(nil) }
             }
         }
@@ -142,7 +142,7 @@ enum AppE2E {
         private func go() async {
             if !CommandLine.arguments.contains(where: { ["--live-runtime", "--workbench-only", "--ui-only"].contains($0) }),
                testPage == nil {
-                fail("full E2E requires DROPAGENT_TEST_PAGE pointing at a local test article")
+                fail("full E2E requires MOLIS_DROP_TEST_PAGE pointing at a local test article")
             }
             if CommandLine.arguments.contains("--live-runtime") {
                 await RuntimeE2E.run(session)
@@ -153,7 +153,7 @@ enum AppE2E {
                 return
             }
             // Keep desktop diagnostics independent of installed agents and their sign-in state.
-            let fixture = DropAgentPaths.root.appendingPathComponent("codex")
+            let fixture = MolisDropPaths.root.appendingPathComponent("codex")
             do {
                 let body = """
                 #!/bin/sh
@@ -321,7 +321,7 @@ enum AppE2E {
                 fputs("e2e: ok hash=\(before) landed=\(landed.path) tui=\(cwd.path) engine=Codex\n", stdout)
                 fflush(stdout)
                 session.resetTUISession()
-                guard FileManager.default.fileExists(atPath: DropAgentPaths.openedFile.path) == false else {
+                guard FileManager.default.fileExists(atPath: MolisDropPaths.openedFile.path) == false else {
                     fail("e2e wrote first-open marker")
                 }
             } catch {
@@ -330,7 +330,7 @@ enum AppE2E {
         }
 
         private func verifyPolishPaths() {
-            let folder = DropAgentPaths.root.appendingPathComponent("polish-check", isDirectory: true)
+            let folder = MolisDropPaths.root.appendingPathComponent("polish-check", isDirectory: true)
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let a = folder.appendingPathComponent("第一份材料.md")
             let b = folder.appendingPathComponent("新加入材料.md")
@@ -479,8 +479,8 @@ enum AppE2E {
         }
 
         private func verifyIsolationShownRecord() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("shown.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("shown.md")
             try? Data("# shown\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let id = session.items.first(where: { $0.title == "shown.md" })?.id else {
@@ -521,8 +521,8 @@ enum AppE2E {
         }
 
         private func verifyOpenItem() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("open-me.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("open-me.md")
             try? Data("# open\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let file = session.items.first(where: { $0.title == "open-me.md" }) else {
@@ -535,10 +535,10 @@ enum AppE2E {
             let link = Item(
                 kind: .url,
                 title: "example.com",
-                sourceURL: URL(string: "https://example.com/dropagent-open")!,
+                sourceURL: URL(string: "https://example.com/molis-drop-open")!,
                 parts: [ItemPart(name: "link.txt", url: fileURL)]
             )
-            guard session.openURL(for: link)?.absoluteString == "https://example.com/dropagent-open" else {
+            guard session.openURL(for: link)?.absoluteString == "https://example.com/molis-drop-open" else {
                 fail("url open \(session.openURL(for: link)?.absoluteString ?? "nil")")
             }
             let result = session.shelf.addResult(
@@ -559,7 +559,7 @@ enum AppE2E {
                 recipe: "总结文件",
                 title: "gone.md",
                 kind: .markdown,
-                output: DropAgentPaths.inbox.appendingPathComponent("does-not-exist.md")
+                output: MolisDropPaths.inbox.appendingPathComponent("does-not-exist.md")
             )
             guard session.openURL(for: missing.takeawayItem()) == nil else {
                 fail("missing result file was openable")
@@ -580,8 +580,8 @@ enum AppE2E {
         }
 
         private func verifyConfirmFacts() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("facts.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("facts.md")
             try? Data("# facts\n".utf8).write(to: note)
             session.admit(urls: [note])
             let path = URL(fileURLWithPath: "/usr/bin/true")
@@ -648,10 +648,10 @@ enum AppE2E {
         }
 
         private func verifyRecipeChooserHint() {
-            try? DropAgentPaths.ensure()
+            try? MolisDropPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
             session.recipePresence = .codex(path: path, isolation: .workspace)
-            let zip = DropAgentPaths.inbox.appendingPathComponent("archive.zip")
+            let zip = MolisDropPaths.inbox.appendingPathComponent("archive.zip")
             try? Data("PK".utf8).write(to: zip)
             session.admit(urls: [zip])
             let zipHint = session.recipeChooserHint
@@ -664,7 +664,7 @@ enum AppE2E {
             guard zipHint.contains("或在下面写一句话") == false else {
                 fail("zip hint still generic \(zipHint)")
             }
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("hint.pdf")
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("hint.pdf")
             try? Data("%PDF-1.4 hint\n".utf8).write(to: pdf)
             session.admit(urls: [pdf])
             let pdfHint = session.recipeChooserHint
@@ -680,10 +680,10 @@ enum AppE2E {
         }
 
         private func verifyImageRecipeGates() {
-            try? DropAgentPaths.ensure()
+            try? MolisDropPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
             session.recipePresence = .codex(path: path, isolation: .workspace)
-            let png = DropAgentPaths.inbox.appendingPathComponent("shot.png")
+            let png = MolisDropPaths.inbox.appendingPathComponent("shot.png")
             try? tinyPNG().write(to: png)
             session.admit(urls: [png])
             guard session.items.contains(where: { $0.kind == .image }) else {
@@ -719,10 +719,10 @@ enum AppE2E {
         }
 
         private func verifyPdfRecipeGates() {
-            try? DropAgentPaths.ensure()
+            try? MolisDropPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
             session.recipePresence = .codex(path: path, isolation: .workspace)
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("gate.pdf")
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("gate.pdf")
             try? pdfWithText("gate").write(to: pdf)
             session.admit(urls: [pdf])
             guard session.items.contains(where: { $0.kind == .pdf && $0.title == "gate.pdf" }) else {
@@ -748,11 +748,11 @@ enum AppE2E {
         }
 
         private func verifyActionBar() async {
-            try? DropAgentPaths.ensure()
+            try? MolisDropPaths.ensure()
             let path = URL(fileURLWithPath: "/usr/bin/true")
             session.presence = .codex(path: path, isolation: .workspace)
             session.recipePresence = .codex(path: path, isolation: .workspace)
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("报价.pdf")
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("报价.pdf")
             try? pdfWithText("pay").write(to: pdf)
             session.admit(urls: [pdf])
             await settle()
@@ -837,7 +837,7 @@ enum AppE2E {
             if let pdfID = session.items.first(where: { $0.title == "报价.pdf" })?.id {
                 session.remove(id: pdfID)
             }
-            let png = DropAgentPaths.inbox.appendingPathComponent("bar.png")
+            let png = MolisDropPaths.inbox.appendingPathComponent("bar.png")
             try? tinyPNG().write(to: png)
             session.admit(urls: [png])
             await settle()
@@ -853,8 +853,8 @@ enum AppE2E {
         }
 
         private func verifyFailedActionRetry() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("fail.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("fail.md")
             try? Data("# fail\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let id = session.items.first(where: { $0.title == "fail.md" })?.id else {
@@ -888,8 +888,8 @@ enum AppE2E {
         }
 
         private func verifyFailedOutputTakeaway() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("hash-out.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("hash-out.md")
             try? Data("# hash out\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let id = session.items.first(where: { $0.title == "hash-out.md" })?.id else {
@@ -928,8 +928,8 @@ enum AppE2E {
         }
 
         private func verifyDoneTakeaway() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("done.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("done.md")
             try? Data("# done\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard session.isDoneTakeaway == false else {
@@ -999,8 +999,8 @@ enum AppE2E {
         }
 
         private func verifyResultTakeawayPinned() async {
-            try? DropAgentPaths.ensure()
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("takeaway.pdf")
+            try? MolisDropPaths.ensure()
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("takeaway.pdf")
             try? Data("%PDF-1.4 takeaway\n".utf8).write(to: pdf)
             session.admit(urls: [pdf])
             session.aiTab = .result
@@ -1016,8 +1016,8 @@ enum AppE2E {
         }
 
         private func verifyPresenceGates() async {
-            try? DropAgentPaths.ensure()
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("gates.pdf")
+            try? MolisDropPaths.ensure()
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("gates.pdf")
             try? Data("%PDF-1.4 gates-e2e\n".utf8).write(to: pdf)
             session.presence = .none
             session.recipePresence = .none
@@ -1035,7 +1035,7 @@ enum AppE2E {
             guard session.hasRecipe == false else {
                 fail("recipe enabled without chip")
             }
-            guard session.composerPlaceholder == "未发现终端 Agent" else {
+            guard session.composerPlaceholder == "未找到所选终端工具" else {
                 fail("placeholder \(session.composerPlaceholder)")
             }
             guard session.settingsOpen, session.settingsSection == .machine,
@@ -1044,7 +1044,7 @@ enum AppE2E {
             session.settingsOpen = false
             session.otherOpen = false
             session.sendToTUI(itemIDs: [item.id])
-            guard session.errorText == "未发现终端 Agent。文件已留在架子上。" else {
+            guard session.errorText == "未找到所选终端工具。文件已留在材料中。" else {
                 fail("no-tui error \(session.errorText ?? "nil")")
             }
             await settle()
@@ -1101,8 +1101,8 @@ enum AppE2E {
         }
 
         private func verifyRecipeLoop() async {
-            try? DropAgentPaths.ensure()
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("recipe-source.pdf")
+            try? MolisDropPaths.ensure()
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("recipe-source.pdf")
             try? Data("%PDF-1.4 recipe-e2e\n".utf8).write(to: pdf)
             let before = hash(pdf)
             session.admit(urls: [pdf])
@@ -1162,8 +1162,8 @@ enum AppE2E {
         }
 
         private func verifyExtractLoop() async {
-            try? DropAgentPaths.ensure()
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("extract-source.pdf")
+            try? MolisDropPaths.ensure()
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("extract-source.pdf")
             try? Data("%PDF-1.4 extract-e2e\n".utf8).write(to: pdf)
             let before = hash(pdf)
             session.admit(urls: [pdf])
@@ -1209,9 +1209,9 @@ enum AppE2E {
         }
 
         private func verifyImageTextLoop() async {
-            try? DropAgentPaths.ensure()
-            let png = DropAgentPaths.inbox.appendingPathComponent("ocr-source.png")
-            let marker = "DROPAGENT-OCR-OK"
+            try? MolisDropPaths.ensure()
+            let png = MolisDropPaths.inbox.appendingPathComponent("ocr-source.png")
+            let marker = "MOLIS-DROP-OCR-OK"
             try? RuntimeE2E.pngWithText(marker).write(to: png)
             let before = hash(png)
             session.admit(urls: [png])
@@ -1267,9 +1267,9 @@ enum AppE2E {
         }
 
         private func verifyPdfTextLoop() async {
-            try? DropAgentPaths.ensure()
-            let pdf = DropAgentPaths.inbox.appendingPathComponent("pdf-source.pdf")
-            let marker = "DROPAGENT-PDF-OK"
+            try? MolisDropPaths.ensure()
+            let pdf = MolisDropPaths.inbox.appendingPathComponent("pdf-source.pdf")
+            let marker = "MOLIS-DROP-PDF-OK"
             try? pdfWithText(marker).write(to: pdf)
             let before = hash(pdf)
             session.admit(urls: [pdf])
@@ -1325,9 +1325,9 @@ enum AppE2E {
         }
 
         private func verifyBriefLoop() async {
-            try? DropAgentPaths.ensure()
-            let first = DropAgentPaths.inbox.appendingPathComponent("brief-a.md")
-            let second = DropAgentPaths.inbox.appendingPathComponent("brief-b.md")
+            try? MolisDropPaths.ensure()
+            let first = MolisDropPaths.inbox.appendingPathComponent("brief-a.md")
+            let second = MolisDropPaths.inbox.appendingPathComponent("brief-b.md")
             try? Data("# A\n".utf8).write(to: first)
             try? Data("# B\n".utf8).write(to: second)
             let beforeA = hash(first)
@@ -1384,8 +1384,8 @@ enum AppE2E {
         }
 
         private func verifyFolderLoop() async {
-            try? DropAgentPaths.ensure()
-            let original = DropAgentPaths.root.appendingPathComponent("e2e-folder", isDirectory: true)
+            try? MolisDropPaths.ensure()
+            let original = MolisDropPaths.root.appendingPathComponent("e2e-folder", isDirectory: true)
             try? FileManager.default.removeItem(at: original)
             try? FileManager.default.createDirectory(at: original, withIntermediateDirectories: true)
             let notes = original.appendingPathComponent("notes.md")
@@ -1453,8 +1453,8 @@ enum AppE2E {
         }
 
         private func verifyZipLoop() async {
-            try? DropAgentPaths.ensure()
-            let zip = DropAgentPaths.root.appendingPathComponent("archive.zip")
+            try? MolisDropPaths.ensure()
+            let zip = MolisDropPaths.root.appendingPathComponent("archive.zip")
             try? Data("PK\u{03}\u{04}e2e-zip\n".utf8).write(to: zip)
             let before = hash(zip)
             session.admit(urls: [zip])
@@ -1729,7 +1729,7 @@ enum AppE2E {
                 fail("concealed clip was stored")
             }
 
-            if let gone = ClipDraft(kind: .files, title: "gone", filePaths: ["/tmp/dropagent-e2e-missing.pdf"]) {
+            if let gone = ClipDraft(kind: .files, title: "gone", filePaths: ["/tmp/molis-drop-e2e-missing.pdf"]) {
                 let missing = session.clipHistory.record(gone)
                 session.refreshClips()
                 guard session.clipDragGroup(starting: missing.id).isEmpty else {
@@ -1750,7 +1750,7 @@ enum AppE2E {
         }
 
         private func verifyCopyFilesToShelf() async {
-            let source = DropAgentPaths.root.appendingPathComponent("copy-stage-source.txt")
+            let source = MolisDropPaths.root.appendingPathComponent("copy-stage-source.txt")
             do {
                 try Data("copy-stage-body\n".utf8).write(to: source)
             } catch {
@@ -1882,11 +1882,11 @@ enum AppE2E {
             snapshot("e2e-capture-fail")
             session.dismissError()
 
-            guard let testPage, let rawPID = ProcessInfo.processInfo.environment["DROPAGENT_CAPTURE_PID"],
+            guard let testPage, let rawPID = ProcessInfo.processInfo.environment["MOLIS_DROP_CAPTURE_PID"],
                   let pid = pid_t(rawPID), let testBrowser = NSRunningApplication(processIdentifier: pid),
                   ["com.google.chrome.for.testing", "org.chromium.chromium"].contains(testBrowser.bundleIdentifier?.lowercased() ?? ""),
                   let target = PageAdmitToken.pinned(to: pid) else {
-                fail("full E2E needs DROPAGENT_TEST_PAGE and an isolated test browser via DROPAGENT_CAPTURE_PID")
+                fail("full E2E needs MOLIS_DROP_TEST_PAGE and an isolated test browser via MOLIS_DROP_CAPTURE_PID")
             }
             testBrowser.activate(options: [])
             await settle()
@@ -2009,8 +2009,8 @@ enum AppE2E {
         }
 
         private func verifyContentStage() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("stage-me.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("stage-me.md")
             try? Data("# Stage\n\nFull body for the content stage.\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let item = session.items.first(where: { $0.title == "stage-me.md" }) else {
@@ -2029,7 +2029,7 @@ enum AppE2E {
             }
             session.remove(id: item.id)
 
-            let source = DropAgentPaths.root.appendingPathComponent("edit-me.md")
+            let source = MolisDropPaths.root.appendingPathComponent("edit-me.md")
             try? Data("hello original\n".utf8).write(to: source)
             session.admit(urls: [source])
             guard let editable = session.items.first(where: { $0.title == "edit-me.md" }) else {
@@ -2037,13 +2037,13 @@ enum AppE2E {
             }
             guard let copy = StageEdit.editableURL(
                 editable,
-                inboxRoot: DropAgentPaths.inbox,
-                jobsRoot: DropAgentPaths.jobs
+                inboxRoot: MolisDropPaths.inbox,
+                jobsRoot: MolisDropPaths.jobs
             ) else {
                 fail("edit-me.md not editable")
             }
             do {
-                try StageEdit.write("hello edited\n", to: copy, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs)
+                try StageEdit.write("hello edited\n", to: copy, inboxRoot: MolisDropPaths.inbox, jobsRoot: MolisDropPaths.jobs)
             } catch {
                 fail("write copy \(error)")
             }
@@ -2075,13 +2075,13 @@ enum AppE2E {
                 fail("editor stayed after leaving edit")
             }
 
-            let picture = DropAgentPaths.inbox.appendingPathComponent("stage-pic.png")
+            let picture = MolisDropPaths.inbox.appendingPathComponent("stage-pic.png")
             try? Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).write(to: picture)
             session.admit(urls: [picture])
             guard let image = session.items.first(where: { $0.title == "stage-pic.png" }) else {
                 fail("no stage-pic.png")
             }
-            guard StageEdit.editableURL(image, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs) == nil else {
+            guard StageEdit.editableURL(image, inboxRoot: MolisDropPaths.inbox, jobsRoot: MolisDropPaths.jobs) == nil else {
                 fail("image should stay read-only")
             }
             session.remove(id: editable.id)
@@ -2262,7 +2262,7 @@ enum AppE2E {
             guard settingsShows("Actions use job copies"),
                   settingsShows("Actions do not overwrite originals"),
                   settingsShows("not restricted to the copy sandbox"),
-                  settingsShows("copies remain in DropAgent")
+                  settingsShows("copies remain in molis-drop")
             else {
                 fail("settings english guide \(SettingsGuideCopy.dropIn)")
             }
@@ -2292,7 +2292,7 @@ enum AppE2E {
             guard settingsShows("动作使用任务副本"),
                   settingsShows("快捷动作不覆盖原文件"),
                   settingsShows("不受副本沙箱限制"),
-                  settingsShows("DropAgent 中的副本会保留")
+                  settingsShows("molis-drop 中的副本会保留")
             else {
                 fail("settings chinese guide \(SettingsGuideCopy.dropIn)")
             }
@@ -2366,19 +2366,19 @@ enum AppE2E {
                 fail("reset files hotkey")
             }
             session.onApplyHotKeys = nil
-            let custom = DropAgentPaths.root.appendingPathComponent("CustomInbox", isDirectory: true)
+            let custom = MolisDropPaths.root.appendingPathComponent("CustomInbox", isDirectory: true)
             session.setWorkspaceFolder(.inbox, url: custom)
-            guard DropAgentPaths.inbox.standardizedFileURL.path == custom.standardizedFileURL.path else {
-                fail("settings inbox \(DropAgentPaths.inbox.path)")
+            guard MolisDropPaths.inbox.standardizedFileURL.path == custom.standardizedFileURL.path else {
+                fail("settings inbox \(MolisDropPaths.inbox.path)")
             }
             session.setWorkspaceFolder(.inbox, url: nil)
-            guard DropAgentPaths.inbox.lastPathComponent == "Inbox" else {
-                fail("settings inbox reset \(DropAgentPaths.inbox.path)")
+            guard MolisDropPaths.inbox.lastPathComponent == "Inbox" else {
+                fail("settings inbox reset \(MolisDropPaths.inbox.path)")
             }
-            let customJobs = DropAgentPaths.root.appendingPathComponent("CustomJobs", isDirectory: true)
+            let customJobs = MolisDropPaths.root.appendingPathComponent("CustomJobs", isDirectory: true)
             session.setWorkspaceFolder(.jobs, url: customJobs)
-            guard DropAgentPaths.jobs.standardizedFileURL.path == customJobs.standardizedFileURL.path else {
-                fail("settings jobs \(DropAgentPaths.jobs.path)")
+            guard MolisDropPaths.jobs.standardizedFileURL.path == customJobs.standardizedFileURL.path else {
+                fail("settings jobs \(MolisDropPaths.jobs.path)")
             }
             session.setWorkspaceFolder(.jobs, url: nil)
             session.settingsOpen = false
@@ -2395,7 +2395,7 @@ enum AppE2E {
         }
 
         private func verifyShelfAddSearch() async {
-            let extra = DropAgentPaths.inbox.appendingPathComponent("plus-add.txt")
+            let extra = MolisDropPaths.inbox.appendingPathComponent("plus-add.txt")
             try? Data("plus".utf8).write(to: extra)
             session.admit(urls: [extra])
             await settle()
@@ -2407,12 +2407,12 @@ enum AppE2E {
             guard query.contains("plus-add") else {
                 fail("spotlight query \(query)")
             }
-            let box = DropAgentPaths.root.appendingPathComponent("SearchBox", isDirectory: true)
+            let box = MolisDropPaths.root.appendingPathComponent("SearchBox", isDirectory: true)
             try? FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
-            let needle = box.appendingPathComponent("unique-dropagent-search-xyz.md")
+            let needle = box.appendingPathComponent("unique-molis-drop-search-xyz.md")
             try? Data("search".utf8).write(to: needle)
-            let found = SpotlightSearch.collect(query: "dropagent-search-xyz", roots: [box])
-            guard found.contains(where: { $0.name.contains("dropagent-search-xyz") }) else {
+            let found = SpotlightSearch.collect(query: "molis-drop-search-xyz", roots: [box])
+            guard found.contains(where: { $0.name.contains("molis-drop-search-xyz") }) else {
                 fail("folder search missed \(found.map(\.name))")
             }
             session.spotlight.setText("ab")
@@ -2566,7 +2566,7 @@ enum AppE2E {
             guard window.styleMask.contains(.titled) == false else {
                 fail("e2e window still titled")
             }
-            let panel = DropAgentPanel(
+            let panel = MolisDropPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
                 styleMask: LivePanelChrome.styleMask,
                 backing: .buffered,
@@ -2658,7 +2658,7 @@ enum AppE2E {
             guard PanelIdle.dragApproachingPanel(mouse: NSPoint(x: 10, y: 10), frame: frame) == false else {
                 fail("far drag counted as approaching")
             }
-            let panel = DropAgentPanel(
+            let panel = MolisDropPanel(
                 contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
                 styleMask: LivePanelChrome.styleMask,
                 backing: .buffered,
@@ -2732,7 +2732,7 @@ enum AppE2E {
 
         private func verifyStatusItemPinned() {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            item.autosaveName = "DropAgentStatusItemE2E"
+            item.autosaveName = "MolisDropStatusItemE2E"
             item.behavior = []
             item.isVisible = true
             defer {
@@ -3039,11 +3039,11 @@ enum AppE2E {
             session.remove(id: sample.id)
             session.refresh()
             guard !session.showsOnboarding,
-                  FileManager.default.fileExists(atPath: DropAgentPaths.onboardedFile.path) else {
+                  FileManager.default.fileExists(atPath: MolisDropPaths.onboardedFile.path) else {
                 fail("onboarding returned after clearing the sample")
             }
             session.refreshPresence()
-            guard FileManager.default.fileExists(atPath: DropAgentPaths.openedFile.path) == false else {
+            guard FileManager.default.fileExists(atPath: MolisDropPaths.openedFile.path) == false else {
                 fail("onboarding wrote opened")
             }
         }
@@ -3058,7 +3058,7 @@ enum AppE2E {
             guard FirstOpen.shouldReveal(markerExists: false, isDiagnostic: true) == false else {
                 fail("diagnostic would pop")
             }
-            guard FileManager.default.fileExists(atPath: DropAgentPaths.openedFile.path) == false else {
+            guard FileManager.default.fileExists(atPath: MolisDropPaths.openedFile.path) == false else {
                 fail("e2e wrote first-open marker")
             }
         }
@@ -3112,7 +3112,7 @@ enum AppE2E {
             if ClipboardPayload.hasDragCargo(dummyBoard) == false {
                 fail("url text not cargo")
             }
-            let sample = URL(fileURLWithPath: "/tmp/dropagent-wheel.pdf")
+            let sample = URL(fileURLWithPath: "/tmp/molis-drop-wheel.pdf")
             let snap = ClipboardPayload.files([sample])
             guard WheelRelease.admitPayload(live: .empty, snapshot: snap) == snap else {
                 fail("empty live should use wheel snapshot")
@@ -3157,7 +3157,7 @@ enum AppE2E {
             guard settingsShows("pane-menu") == false else {
                 fail("pane menu still in header")
             }
-            let note = DropAgentPaths.inbox.appendingPathComponent("pane-layout.md")
+            let note = MolisDropPaths.inbox.appendingPathComponent("pane-layout.md")
             try? Data("# pane\n".utf8).write(to: note)
             let record = session.shelf.addResult(
                 ResultRecord(
@@ -3181,7 +3181,7 @@ enum AppE2E {
             guard session.prefs.showDropWheel == false else {
                 fail("drop wheel did not turn off")
             }
-            guard let data = try? Data(contentsOf: DropAgentPaths.prefsFile),
+            guard let data = try? Data(contentsOf: MolisDropPaths.prefsFile),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   object["showDropWheel"] as? Bool == false
             else {
@@ -3196,8 +3196,8 @@ enum AppE2E {
         }
 
         private func verifyShelfDragRelease() {
-            try? DropAgentPaths.ensure()
-            let note = DropAgentPaths.inbox.appendingPathComponent("shelf-drag.md")
+            try? MolisDropPaths.ensure()
+            let note = MolisDropPaths.inbox.appendingPathComponent("shelf-drag.md")
             try? Data("# drag\n".utf8).write(to: note)
             session.admit(urls: [note])
             guard let id = session.items.first(where: { $0.title == "shelf-drag.md" })?.id else {
@@ -3225,7 +3225,7 @@ enum AppE2E {
             if let idx = args.firstIndex(of: "--pdf"), args.indices.contains(idx + 1) {
                 return URL(fileURLWithPath: args[idx + 1])
             }
-            let dir = DropAgentPaths.root.appendingPathComponent(
+            let dir = MolisDropPaths.root.appendingPathComponent(
                 "da-e2e-src-\(UUID().uuidString)",
                 isDirectory: true
             )
@@ -3239,9 +3239,9 @@ enum AppE2E {
             let desktop: URL
             if let idx = CommandLine.arguments.firstIndex(of: "--out"), CommandLine.arguments.indices.contains(idx + 1) {
                 desktop = URL(fileURLWithPath: CommandLine.arguments[idx + 1], isDirectory: true)
-                    .appendingPathComponent("DropAgent-Test-\(UUID().uuidString)", isDirectory: true)
+                    .appendingPathComponent("molis-drop-Test-\(UUID().uuidString)", isDirectory: true)
             } else {
-                desktop = DropAgentPaths.root.appendingPathComponent("Desktop/\(UUID().uuidString)", isDirectory: true)
+                desktop = MolisDropPaths.root.appendingPathComponent("Desktop/\(UUID().uuidString)", isDirectory: true)
             }
             try FileManager.default.createDirectory(at: desktop, withIntermediateDirectories: true)
             let provider = PasteboardService.itemProvider(for: item)
@@ -3256,7 +3256,7 @@ enum AppE2E {
                 if provider.canLoadObject(ofClass: URL.self) {
                     _ = provider.loadObject(ofClass: URL.self) { url, error in
                         if let url { continuation.resume(returning: url) }
-                        else { continuation.resume(throwing: error ?? NSError(domain: "DropAgentE2E", code: 1)) }
+                        else { continuation.resume(throwing: error ?? NSError(domain: "MolisDropE2E", code: 1)) }
                     }
                     return
                 }
@@ -3266,7 +3266,7 @@ enum AppE2E {
                     } else if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
                         continuation.resume(returning: url)
                     } else {
-                        continuation.resume(throwing: error ?? NSError(domain: "DropAgentE2E", code: 2))
+                        continuation.resume(throwing: error ?? NSError(domain: "MolisDropE2E", code: 2))
                     }
                 }
             }
@@ -3355,7 +3355,7 @@ final class RecipeStubAgent: AgentRunning, @unchecked Sendable {
         )
         if CommandLine.arguments.contains("--interruption-fixture") {
             try Data("Draft in progress 7319".utf8).write(to: request.workdir.appendingPathComponent("unfinished.md"))
-            try Data("running".utf8).write(to: DropAgentPaths.root.appendingPathComponent("fixture-running"), options: .atomic)
+            try Data("running".utf8).write(to: MolisDropPaths.root.appendingPathComponent("fixture-running"), options: .atomic)
             try await Task.sleep(for: .seconds(120))
             throw AgentError.timedOut
         }

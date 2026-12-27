@@ -1,9 +1,9 @@
 import AppKit
-import DropAgentAgent
-import DropAgentJob
-import DropAgentIngest
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropJob
+import MolisDropIngest
+import MolisDropPasteboard
+import MolisDropShelf
 
 /// Only invoked with --e2e --live-runtime <engine>. No stub or fallback.
 /// The real CLI may use its existing sign-in. Inputs here are entirely synthetic.
@@ -51,7 +51,7 @@ enum RuntimeE2E {
         activeSession?.resetTUISession()
         activeSession = nil
         if let engine = diagnosticEngine {
-            let home = DropAgentPaths.tuiInbox.appendingPathComponent(engine.rawValue + "-home")
+            let home = MolisDropPaths.tuiInbox.appendingPathComponent(engine.rawValue + "-home")
             try? FileManager.default.removeItem(at: home)
             diagnosticEngine = nil
         }
@@ -78,7 +78,7 @@ enum RuntimeE2E {
         log("\(name) headless=\(session.hasRecipe) isolation=\(session.recipePresence.isolation)")
         let cases = (option("--actions") ?? "summarize").split(separator: ",").map(String.init)
         do {
-            let dir = DropAgentPaths.root.appendingPathComponent("fixtures", isDirectory: true)
+            let dir = MolisDropPaths.root.appendingPathComponent("fixtures", isDirectory: true)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let primary = dir.appendingPathComponent("山雀 计划 #1.md")
             let second = dir.appendingPathComponent("评审结论.txt")
@@ -102,7 +102,7 @@ enum RuntimeE2E {
                     continue
                 }
                 if key == "terminal" {
-                    guard !DropAgentPaths.offscreen else { fail("Use a foreground session for the terminal UI") }
+                    guard !MolisDropPaths.offscreen else { fail("Use a foreground session for the terminal UI") }
                     await terminal(session, first, other)
                     continue
                 }
@@ -210,7 +210,7 @@ enum RuntimeE2E {
             session.beginStageEdit()
             guard session.stageEditing else { fail("cannot edit OCR result") }
             StageEdit.schedule(text + "\n试运行预算是 4620 元，保留编号。\n", to: file,
-                               inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs)
+                               inboxRoot: MolisDropPaths.inbox, jobsRoot: MolisDropPaths.jobs)
             session.importSelectedResults()
             guard session.selectedItems.first?.id != input.id,
                   let next = session.selectedItems.first?.parts.first?.url,
@@ -242,7 +242,7 @@ enum RuntimeE2E {
     }
 
     private static func web(_ session: AppSession, in dir: URL) async throws {
-        guard let value = ProcessInfo.processInfo.environment["DROPAGENT_TEST_PAGE"],
+        guard let value = ProcessInfo.processInfo.environment["MOLIS_DROP_TEST_PAGE"],
               let url = URL(string: value), url.scheme == "http", url.host == "127.0.0.1",
               url.path == "/article", url.user == nil, url.password == nil, url.query == nil,
               session.hasRecipe else { fail("Use the local test article and a working runtime") }

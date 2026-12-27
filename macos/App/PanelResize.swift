@@ -111,17 +111,17 @@ final class WindowResizeView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        guard let panel = window as? DropAgentPanel, panel.userMoving == false else { return }
+        guard let panel = window as? MolisDropPanel, panel.userMoving == false else { return }
         panel.beginUserResize(edge: edge, at: panel.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let panel = window as? DropAgentPanel else { return }
+        guard let panel = window as? MolisDropPanel else { return }
         panel.continueUserResize(at: panel.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func mouseUp(with event: NSEvent) {
-        (window as? DropAgentPanel)?.endUserResize()
+        (window as? MolisDropPanel)?.endUserResize()
     }
 
     override func resetCursorRects() {

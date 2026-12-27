@@ -1,7 +1,7 @@
 import AppKit
-import DropAgentAgent
-import DropAgentShelf
-import DropAgentTUI
+import MolisDropRuntime
+import MolisDropShelf
+import MolisDropTUI
 import Foundation
 
 extension AppSession {
@@ -9,7 +9,7 @@ extension AppSession {
         if currentModel != nil { requestChatSend(); return }
         guard flushStageEdit(), !preparingTUI, pendingTUI == nil else { return }
         guard hasAgent else {
-            errorText = Copy.t("未发现终端 Agent。文件已留在架子上。", "No terminal agent found. Files stayed on the shelf.")
+            errorText = Copy.t("未找到所选终端工具。文件已留在材料中。", "Selected CLI not found. Files remain in Materials.")
             return
         }
         let ids: [ItemID]

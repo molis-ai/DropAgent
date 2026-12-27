@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentIngest
+import MolisDropIngest
 import SwiftUI
 
 extension AppDelegate {
@@ -18,7 +18,7 @@ extension AppDelegate {
     }
 
     func showPanel() {
-        if DropAgentPaths.offscreen {
+        if MolisDropPaths.offscreen {
             fputs("e2e: fail unexpected request to present the workbench\n", stderr)
             exit(1)
         }
@@ -41,7 +41,7 @@ extension AppDelegate {
         let generation = panelGeneration
         let skipMotion = shouldSkipPanelMotion || panel.isVisible
         if !panel.isVisible && !session.settingsOpen && !session.otherOpen {
-            // AppKit initially picks the first text field. Leave shortcuts on the shelf
+            // AppKit initially picks the first text field. Leave shortcuts in the workspace
             // unless the user explicitly clicks search or enters an editor.
             panel.initialFirstResponder = nil
             DispatchQueue.main.async { [weak self, weak panel] in
@@ -122,7 +122,7 @@ extension AppDelegate {
     }
 
     func wakePanel(makeKey: Bool) {
-        if DropAgentPaths.offscreen {
+        if MolisDropPaths.offscreen {
             fputs("e2e: fail unexpected request to present the workbench\n", stderr)
             exit(1)
         }
@@ -232,13 +232,13 @@ extension AppDelegate {
     }
 
     func setupPanel() {
-        let panel = DropAgentPanel(
+        let panel = MolisDropPanel(
             contentRect: NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight),
             styleMask: LivePanelChrome.styleMask,
             backing: .buffered,
             defer: false
         )
-        panel.title = "DropAgent"
+        panel.title = "molis-drop"
         panel.isFloatingPanel = true
         panel.level = PanelIdle.activeLevel
         panel.collectionBehavior = PanelIdle.spaceBehavior

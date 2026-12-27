@@ -1,6 +1,6 @@
 import AppKit
-import DropAgentIngest
-import DropAgentPasteboard
+import MolisDropIngest
+import MolisDropPasteboard
 
 @MainActor
 final class EdgeDropController {
@@ -298,7 +298,7 @@ final class EdgeDropController {
         if window.frame.equalTo(frame) == false {
             window.setFrame(frame, display: true)
         }
-        guard !DropAgentPaths.offscreen else { return }
+        guard !MolisDropPaths.offscreen else { return }
         if window.isVisible == false {
             let reduce = skipWheelMotion
             window.alphaValue = reduce ? 1 : 0

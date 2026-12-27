@@ -1,5 +1,5 @@
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropPasteboard
+import MolisDropShelf
 import SwiftUI
 
 struct DragLiftChip: View {

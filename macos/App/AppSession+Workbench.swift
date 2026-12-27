@@ -1,7 +1,7 @@
 import AppKit
-import DropAgentPasteboard
-import DropAgentIngest
-import DropAgentShelf
+import MolisDropPasteboard
+import MolisDropIngest
+import MolisDropShelf
 
 extension AppSession {
     var selectedClipboard: ClipRecord? { visibleClips.first { clipSelection.contains($0.id) } }

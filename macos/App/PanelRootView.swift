@@ -9,6 +9,15 @@ struct PanelRootView: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(session: session, onClose: onClose, onMinimize: onMinimize)
+            Rectangle().fill(Palette.line).frame(height: 1)
+            if session.answerNeedsSaving && (!session.showsFloat || session.settingsOpen) {
+                HStack {
+                    Label(Copy.t("回答尚未保存到本机", "Answer not saved locally"), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Palette.warning)
+                    Spacer()
+                    Button(Copy.t("返回对话", "Return to chat")) { session.settingsOpen = false; session.otherOpen = true }
+                }.padding(.horizontal, 16).padding(.vertical, 6)
+            }
             if !session.saveIssues.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
@@ -27,20 +36,20 @@ struct PanelRootView: View {
             ZStack(alignment: .topLeading) {
                 GeometryReader { _ in
                     HStack(spacing: 0) {
-                        WorkbenchSidebar(session: session)
-                            .frame(width: LivePanelChrome.sidebarWidth)
+                        if session.directoryVisible {
+                            WorkbenchSidebar(session: session)
+                                .frame(width: LivePanelChrome.sidebarWidth)
+                            Rectangle().fill(Palette.line).frame(width: 1)
+                        }
                         WorkbenchDetail(session: session)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Palette.panel)
-                            .clipShape(RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.line))
-                            .padding(.trailing, 7).padding(.bottom, 7)
                     }
                 }
                 .opacity(coversBody ? 0 : 1)
                 .allowsHitTesting(!coversBody)
                 .accessibilityHidden(coversBody)
-                if session.spotlight.isActive && !coversBody {
+                if session.directoryVisible && session.spotlight.isActive && !coversBody {
                     Color.clear.contentShape(Rectangle()).onTapGesture { session.spotlight.setText("") }.padding(.leading, LivePanelChrome.sidebarWidth)
                     HeaderSearchMenu(session: session).padding(.leading, LivePanelChrome.sidebarWidth).padding(.top, 6)
                 }
@@ -61,7 +70,7 @@ struct PanelRootView: View {
             .accessibilityHidden(!session.panelDropOffered)
         }
         .overlay(RoundedRectangle(cornerRadius: LivePanelChrome.cardRadius).strokeBorder(Palette.line))
-        .dropAgentPaper()
+        .molisDropPaper()
         .padding(LivePanelChrome.dockShadowPad)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.clear)
@@ -70,6 +79,13 @@ struct PanelRootView: View {
         .preferredColorScheme(session.prefs.appearance.colorScheme)
         .tint(Palette.accent)
         .symbolRenderingMode(.monochrome)
+        .alert(session.deletionRequest?.title ?? "", isPresented: Binding(
+            get: { session.deletionRequest != nil },
+            set: { if !$0 { session.deletionRequest = nil } }
+        ), presenting: session.deletionRequest) { request in
+            Button(Copy.t("取消", "Cancel"), role: .cancel) { session.deletionRequest = nil }
+            Button(Copy.t("永久删除", "Delete permanently"), role: .destructive) { session.confirmDeletion(request) }
+        } message: { request in Text(request.impact) }
         .alert(Copy.t("结束 \(session.tuiTitle) 会话？", "End the \(session.tuiTitle) session?"),
                isPresented: $session.confirmTerminalEnd) {
             Button(Copy.t("结束会话", "End session"), role: .destructive) {

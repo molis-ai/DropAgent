@@ -1,10 +1,10 @@
 import Combine
-import DropAgentAgent
-import DropAgentIngest
-import DropAgentJob
-import DropAgentPasteboard
-import DropAgentShelf
-import DropAgentTUI
+import MolisDropRuntime
+import MolisDropIngest
+import MolisDropJob
+import MolisDropPasteboard
+import MolisDropShelf
+import MolisDropTUI
 import Foundation
 import SwiftUI
 import AppKit
@@ -117,13 +117,21 @@ final class AppSession: ObservableObject {
     @Published var modelNote: String?
     @Published var checkingModel: UUID?
     @Published var conversation: ModelConversation?
+    @Published var answerNeedsSaving = false
+    @Published var savingAnswer = false
+    #if DEBUG
+    var diagnosticTransport: ModelTransport?
+    #endif
     @Published var excludedAttachments = Set<ItemID>()
     @Published var chatPreview = ""
     @Published var pendingQuestion: ChatQuestion?
     @Published var settings = AgentSettings()
     @Published var prefs = AppPreferences.default
+    @Published var deletionRequest: DeletionRequest?
+    @Published var directoryVisible = true
+    @Published var wantsNewModel = false
     @Published var settingsOpen = false {
-        didSet { if !settingsOpen { cancelRecording() } }
+        didSet { if !settingsOpen { cancelRecording(); wantsNewModel = false } }
     }
     @Published var settingsSection: SettingsSection = .setup {
         didSet { if settingsSection != .shortcuts { cancelRecording() } }
@@ -181,57 +189,57 @@ final class AppSession: ObservableObject {
         self.dragBoard = dragBoard
         self.clipboardBoard = clipboardBoard
         self.jobRunner = jobRunner
-        let loadedPrefs = (try? DropAgentPaths.load(AppPreferences.self, from: DropAgentPaths.prefsFile, fallback: .default))
+        let loadedPrefs = (try? MolisDropPaths.load(AppPreferences.self, from: MolisDropPaths.prefsFile, fallback: .default))
         let initialPreferences = loadedPrefs ?? .default
         prefs = initialPreferences
-        DropAgentPaths.inboxOverride = initialPreferences.inboxURL
-        DropAgentPaths.jobsOverride = initialPreferences.jobsURL
+        MolisDropPaths.inboxOverride = initialPreferences.inboxURL
+        MolisDropPaths.jobsOverride = initialPreferences.jobsURL
         Copy.language = initialPreferences.language
-        try? DropAgentPaths.ensure()
-        let savedSettings = try? DropAgentPaths.load(AgentSettings.self, from: DropAgentPaths.settingsFile, fallback: AgentSettings())
+        try? MolisDropPaths.ensure()
+        let savedSettings = try? MolisDropPaths.load(AgentSettings.self, from: MolisDropPaths.settingsFile, fallback: AgentSettings())
         let loaded = savedSettings ?? AgentSettings()
         settings = loaded
-        let savedModels = try? DropAgentPaths.load([ModelConnection].self,from:Self.modelsFile,fallback:[])
+        let savedModels = try? MolisDropPaths.load([ModelConnection].self,from:Self.modelsFile,fallback:[])
         models = savedModels ?? []
-        shelf = ShelfStore(fileURL: DropAgentPaths.shelfFile)
-        clipHistory = ClipHistoryStore(directory: DropAgentPaths.clipboard)
-        ingest = IngestService(shelf: shelf, inboxRoot: DropAgentPaths.inbox)
+        shelf = ShelfStore(fileURL: MolisDropPaths.shelfFile)
+        clipHistory = ClipHistoryStore(directory: MolisDropPaths.clipboard)
+        ingest = IngestService(shelf: shelf, inboxRoot: MolisDropPaths.inbox)
         agent = AgentService(runner: CodexCLI(), settings: loaded) { runtime, home, cwd in
             try IsolatedTUIHome.prepare(presence: runtime, at: home, cwd: cwd)
         }
-        job = JobService(shelf: shelf, agent: jobRunner ?? agent, jobsRoot: DropAgentPaths.jobs)
-        tui = TUIService(shelf: shelf, agent: agent, inboxRoot: DropAgentPaths.tuiInbox)
+        job = JobService(shelf: shelf, agent: jobRunner ?? agent, jobsRoot: MolisDropPaths.jobs)
+        tui = TUIService(shelf: shelf, agent: agent, inboxRoot: MolisDropPaths.tuiInbox)
         Palette.isDark = prefs.appearance.resolvedIsDark
         let args = ProcessInfo.processInfo.arguments
         suppressSetupCard = args.contains("--e2e") || args.contains("--preview") || args.contains("--capture")
-        onboarded = FileManager.default.fileExists(atPath: DropAgentPaths.onboardedFile.path)
+        onboarded = FileManager.default.fileExists(atPath: MolisDropPaths.onboardedFile.path)
         if let savedSettings {
             do {
-                if try DropAgentPaths.upgrade(savedSettings, file: DropAgentPaths.settingsFile, marker: "runtimeFormat"),
+                if try MolisDropPaths.upgrade(savedSettings, file: MolisDropPaths.settingsFile, marker: "runtimeFormat"),
                    savedSettings.tuiEngine == .unselected && savedSettings.connectionID == nil {
                     errorText = Copy.t("已保留旧设置。请在「AI 与存储」中配置模型，或选择 Codex、Claude Code、Gemini CLI。",
                                        "Previous settings were saved. In AI & Storage, add a model or choose Codex, Claude Code or Gemini CLI.")
                 }
-            } catch { protectUnreadable(DropAgentPaths.settingsFile) }
+            } catch { protectUnreadable(MolisDropPaths.settingsFile) }
         }
         if let loadedPrefs {
             do {
-                if try DropAgentPaths.upgrade(loadedPrefs, file: DropAgentPaths.prefsFile, marker: "clipboardConsentVersion"),
+                if try MolisDropPaths.upgrade(loadedPrefs, file: MolisDropPaths.prefsFile, marker: "clipboardConsentVersion"),
                    protectedFiles.isEmpty {
                     let tip = Copy.t("剪贴板记录和自动暂存已暂停，可在设置中分别开启。", "Clipboard history and automatic staging are paused. Enable either in Settings.")
                     errorText = [errorText, tip].compactMap { $0 }.joined(separator: " ")
                 }
-            } catch { protectUnreadable(DropAgentPaths.prefsFile) }
+            } catch { protectUnreadable(MolisDropPaths.prefsFile) }
         }
-        if loadedPrefs == nil { protectUnreadable(DropAgentPaths.prefsFile) }
-        if savedSettings == nil { protectUnreadable(DropAgentPaths.settingsFile) }
+        if loadedPrefs == nil { protectUnreadable(MolisDropPaths.prefsFile) }
+        if savedSettings == nil { protectUnreadable(MolisDropPaths.settingsFile) }
         if savedModels == nil { protectUnreadable(Self.modelsFile) }
         switch shelf.load() {
         case .clean: break
         case .interrupted:
             errorText = Copy.t("上次有任务中断。材料已保留，可重新选择动作。", "A task was interrupted. Your materials are here. Choose an action to retry.")
         case .backedUp(let file):
-            errorText = Copy.t("上次的架子无法读取，已保留为 ", "Unreadable shelf saved as ") + file.lastPathComponent
+            errorText = Copy.t("上次的材料列表无法读取，已保留为 ", "Unreadable file list saved as ") + file.lastPathComponent
         case .unreadable: setSaveIssue(.shelf, true)
         }
         StageEdit.onSaveStateChange { [weak self] saved in
@@ -287,7 +295,7 @@ final class AppSession: ObservableObject {
 
     func tryOnboardingSample() {
         do {
-            let folder = DropAgentPaths.root.appendingPathComponent("Samples/\(UUID().uuidString)", isDirectory: true)
+            let folder = MolisDropPaths.root.appendingPathComponent("Samples/\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let url = folder.appendingPathComponent(Onboarding.sampleFileName)
             try OnboardingSample.write(to: url)
@@ -447,7 +455,7 @@ final class AppSession: ObservableObject {
 
     func beginStageEdit() {
         guard let item = stagedItem, item.status != .running, item.status != .confirm else { return }
-        guard let url = StageEdit.editableURL(item, inboxRoot: DropAgentPaths.inbox, jobsRoot: DropAgentPaths.jobs) else {
+        guard let url = StageEdit.editableURL(item, inboxRoot: MolisDropPaths.inbox, jobsRoot: MolisDropPaths.jobs) else {
             errorText = Copy.t("副本已变化或无法编辑，请重新选择文件。", "This copy changed or cannot be edited. Select the file again.")
             return
         }
@@ -482,7 +490,7 @@ final class AppSession: ObservableObject {
         case JobError.missingItem, TUIError.missingItem: return Copy.t("副本缺失或未就绪，请检查材料后再试。", "A copy is missing or not ready. Check the materials and try again.")
         case JobError.noAgent: return recipeUnavailableText
         case AgentError.failed: return Copy.t("执行失败，请查看结果中的原因。", "The runtime failed. See the result for details.")
-        case TUIError.noAgent, AgentError.notFound: return Copy.t("未发现终端 Agent", "No terminal agent found")
+        case TUIError.noAgent, AgentError.notFound: return Copy.t("未找到所选终端工具", "Selected CLI not found")
         case TUIError.launchFailed: return Copy.t("没能打开 \(tuiTitle) 终端。", "Could not open the \(tuiTitle) terminal.")
         case AgentError.cancelled: return ""
         case AgentError.runtimeChanged: return Copy.t("执行器已变化，请重新确认。", "The selected runtime changed. Confirm the action again.")

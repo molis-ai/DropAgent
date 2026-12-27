@@ -1,6 +1,6 @@
 # 模块：Job
 
-包：`DropAgentJob`。编排在 `JobService`，副本目录磁盘操作在 `JobWorkspace`。
+包：`MolisDropJob`。编排在 `JobService`，副本目录磁盘操作在 `JobWorkspace`。
 
 ## 做什么
 
@@ -28,7 +28,7 @@ deleteOwnedOutput(_ record: ResultRecord)  // 删 Jobs 下该任务目录；路�
 ## 目录
 
 ```text
-Application Support/DropAgent/Jobs/<id>/
+Application Support/molis-drop/Jobs/<id>/
   input/    从 Item.parts / Inbox 复制，只读
   work/     Agent cwd
   output/   唯一允许回到架子的新文件

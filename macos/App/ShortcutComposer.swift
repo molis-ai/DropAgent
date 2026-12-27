@@ -1,4 +1,4 @@
-import DropAgentShelf
+import MolisDropShelf
 import SwiftUI
 
 struct ShortcutComposer: View {

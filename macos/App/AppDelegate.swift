@@ -20,7 +20,7 @@ private final class OnceFlag: @unchecked Sendable {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let session = AppSession()
     var statusItem: NSStatusItem?
-    var panel: DropAgentPanel?
+    var panel: MolisDropPanel?
     var hosting: PaperHostView<PanelRootView>?
     private var edgeDrop: EdgeDropController?
     private var dragMonitor: Any?
@@ -41,8 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.retrySaving()
         if !session.saveIssues.isEmpty || session.machineBusy || session.tuiProcessRunning {
             let alert = NSAlert()
-            alert.messageText = Copy.t("现在退出 DropAgent？", "Quit DropAgent now?")
-            alert.informativeText = session.saveIssues.isEmpty
+            alert.messageText = Copy.t("现在退出 molis-drop？", "Quit molis-drop now?")
+            alert.informativeText = session.answerNeedsSaving
+                ? Copy.t("回答尚未保存到本机，退出后将丢失。请先在对话中重试保存或复制回答。", "Your answer is unsaved and will be lost. Retry saving or copy the answer in chat first.")
+                : session.saveIssues.isEmpty
                 ? Copy.t("正在处理的任务或终端会话将中断。", "Active tasks or terminal sessions will be interrupted.")
                 : session.saveWarning + Copy.t(" 退出会丢失未保存的更改。", " Quitting will discard unsaved changes.")
             alert.addButton(withTitle: Copy.t("继续使用", "Keep working"))
@@ -196,8 +198,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let line = "capture: timeout\n"
                 fputs(line, stdout)
                 fflush(stdout)
-                try? DropAgentPaths.ensure()
-                try? Data(line.utf8).write(to: DropAgentPaths.root.appendingPathComponent("capture-result.txt"))
+                try? MolisDropPaths.ensure()
+                try? Data(line.utf8).write(to: MolisDropPaths.root.appendingPathComponent("capture-result.txt"))
                 kill(getpid(), SIGTERM)
                 DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                     kill(getpid(), SIGKILL)
@@ -216,8 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 fputs(line, stdout)
                 fflush(stdout)
-                try? DropAgentPaths.ensure()
-                try? Data(line.utf8).write(to: DropAgentPaths.root.appendingPathComponent("capture-result.txt"))
+                try? MolisDropPaths.ensure()
+                try? Data(line.utf8).write(to: MolisDropPaths.root.appendingPathComponent("capture-result.txt"))
                 guard item != nil, !self.session.shelf.hasUnsavedChanges else { exit(1) }
                 NSApp.terminate(nil)
             }
@@ -266,8 +268,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func revealOnFirstOpenIfNeeded() {
-        try? DropAgentPaths.ensure()
-        let marker = DropAgentPaths.openedFile
+        try? MolisDropPaths.ensure()
+        let marker = MolisDropPaths.openedFile
         guard FirstOpen.shouldReveal(
             markerExists: FileManager.default.fileExists(atPath: marker.path),
             isDiagnostic: isDiagnosticLaunch

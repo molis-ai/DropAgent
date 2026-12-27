@@ -1,12 +1,12 @@
 import AppKit
 import Carbon
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 
 /// Background diagnostics must fail before their window could be ordered in.
 final class DiagnosticWindow: NSWindow {
     override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
-        if DropAgentPaths.offscreen && place != .out {
+        if MolisDropPaths.offscreen && place != .out {
             fputs("e2e: fail attempted to show diagnostic window\n", stderr)
             exit(1)
         }
@@ -21,7 +21,7 @@ enum StabilityE2E {
     private struct Failure: Error { let reason: String }
 
     static func monitorOffscreen() {
-        guard DropAgentPaths.offscreen else { return }
+        guard MolisDropPaths.offscreen else { return }
         // Watch for transient windows as well as the final, quiescent state.
         for event in [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification,
                       NSWindow.didChangeOcclusionStateNotification, NSWindow.didExposeNotification] {
@@ -49,9 +49,9 @@ enum StabilityE2E {
 
     static func run() async {
         do {
-            guard DropAgentPaths.offscreen else { throw Failure(reason: "stability checks need --background") }
+            guard MolisDropPaths.offscreen else { throw Failure(reason: "stability checks need --background") }
             if CommandLine.arguments.contains("--interruption-fixture") {
-                guard let lease = WorkspaceLease(DropAgentPaths.root) else { throw Failure(reason: "fixture already open") }
+                guard let lease = WorkspaceLease(MolisDropPaths.root) else { throw Failure(reason: "fixture already open") }
                 defer { withExtendedLifetime(lease) {} }
                 let agent = RecipeStubAgent()
                 let session = AppSession(jobRunner: agent)
@@ -177,7 +177,7 @@ enum StabilityE2E {
         #!/bin/bash
         if [[ "$1" == "--help" ]]; then echo "Claude Code interactive session"; exit 0; fi
         set -- "${!#}"
-        [[ -t 0 && -f "DropAgent Sample.pdf" ]] || exit 18
+        [[ -t 0 && -f "molis-drop Sample.pdf" ]] || exit 18
         if [[ "$1" == *"FAIL-FIRST"* ]]; then exit 17; fi
         printf '%s' "$1" > first.txt
         while IFS= read -r -t 12 line; do
@@ -221,7 +221,7 @@ enum StabilityE2E {
         }
         guard let cwd = session.tuiSessionDirectory else { throw Failure(reason: "missing PTY cwd") }
         let text = try String(contentsOf: cwd.appendingPathComponent("first.txt"), encoding: .utf8)
-        let copy = cwd.appendingPathComponent("DropAgent Sample.pdf")
+        let copy = cwd.appendingPathComponent("molis-drop Sample.pdf")
         guard session.tuiProcessRunning, text.contains("只读取这份副本"), text.contains(copy.lastPathComponent),
               !text.contains(item.sourceURL.path), try Data(contentsOf: copy) == Data(contentsOf: item.sourceURL)
         else { throw Failure(reason: "PTY copy delivery") }
@@ -256,13 +256,13 @@ enum StabilityE2E {
     }
 
     private static func restart() async throws {
-        let parent = DropAgentPaths.root
+        let parent = MolisDropPaths.root
         let trial = parent.appendingPathComponent("interruption", isDirectory: true)
         try FileManager.default.createDirectory(at: trial, withIntermediateDirectories: false)
         let process = Process()
         process.executableURL = Bundle.main.executableURL
         process.arguments = ["--e2e", "--background", "--interruption-fixture"]
-        process.environment = ProcessInfo.processInfo.environment.merging(["DROPAGENT_ROOT": trial.path]) { _, trial in trial }
+        process.environment = ProcessInfo.processInfo.environment.merging(["MOLIS_DROP_ROOT": trial.path]) { _, trial in trial }
         process.currentDirectoryURL = trial
         process.standardInput = FileHandle.nullDevice
         try process.run()
@@ -286,8 +286,8 @@ enum StabilityE2E {
         guard process.terminationReason == .uncaughtSignal, process.terminationStatus == SIGKILL,
               let lease = WorkspaceLease(trial) else { throw Failure(reason: "lease not released on exit") }
         defer { withExtendedLifetime(lease) {} }
-        setenv("DROPAGENT_ROOT", trial.path, 1)
-        defer { setenv("DROPAGENT_ROOT", parent.path, 1) }
+        setenv("MOLIS_DROP_ROOT", trial.path, 1)
+        defer { setenv("MOLIS_DROP_ROOT", parent.path, 1) }
         let delegate = AppDelegate()
         let session = delegate.session
         guard let item = session.items.first, item.status == .failed, session.runningItems.isEmpty,

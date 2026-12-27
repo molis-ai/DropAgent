@@ -1,10 +1,10 @@
 import WebKit
-import DropAgentAgent
+import MolisDropRuntime
 
 /// A single authorized request and its isolated WebKit content world. The Swift
 /// caller owns the lifetime. Dismissing a panel does not release this instance.
 @MainActor final class PrologueBridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
-    private let world = WKContentWorld.world(name: "DropAgent.Prologue.v1")
+    private let world = WKContentWorld.world(name: "molis-drop.Prologue.v1")
     private var web: WKWebView?
     private var operation: CheckedContinuation<ModelReply, Error>?
     private var arguments = ""
@@ -62,7 +62,7 @@ import DropAgentAgent
                 let config = WKWebViewConfiguration()
                 config.websiteDataStore = .nonPersistent()
                 config.preferences.inactiveSchedulingPolicy = .none
-                config.userContentController.addScriptMessageHandler(self, contentWorld: world, name: "dropagent")
+                config.userContentController.addScriptMessageHandler(self, contentWorld: world, name: "molisDrop")
                 config.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentEnd,
                                                                           forMainFrameOnly: true, in: world))
                 let view = WKWebView(frame: .zero, configuration: config)
@@ -88,9 +88,9 @@ import DropAgentAgent
         wire?.cancel()
         let view = web
         if case .failure = result {
-            view?.callAsyncJavaScript("window.dropAgent?.cancel(id)", arguments: ["id":id], in: nil, in: world, completionHandler: nil)
+            view?.callAsyncJavaScript("window.molisDrop?.cancel(id)", arguments: ["id":id], in: nil, in: world, completionHandler: nil)
         }
-        view?.configuration.userContentController.removeScriptMessageHandler(forName: "dropagent", contentWorld: world)
+        view?.configuration.userContentController.removeScriptMessageHandler(forName: "molisDrop", contentWorld: world)
         view?.navigationDelegate = nil
         view?.stopLoading()
         web = nil
@@ -107,7 +107,7 @@ import DropAgentAgent
         guard !arguments.isEmpty, web === webView else { return }
         let value = arguments
         arguments = ""
-        webView.callAsyncJavaScript("return await window.dropAgent.perform(JSON.parse(request))",
+        webView.callAsyncJavaScript("return await window.molisDrop.perform(JSON.parse(request))",
                                      arguments: ["request":value], in: nil, in: world) { [weak self] result in
             guard let self else { return }
             if let failure { return finish(.failure(failure)) }
@@ -209,7 +209,7 @@ import DropAgentAgent
     private func accept(_ frame: String) async throws {
         guard let web, operation != nil else { throw CancellationError() }
         let ack: Int = try await withCheckedThrowingContinuation { completion in
-            web.callAsyncJavaScript("return window.dropAgent.frame(id,n,text)",
+            web.callAsyncJavaScript("return window.molisDrop.frame(id,n,text)",
                 arguments: ["id":id, "n":sequence, "text":frame], in:nil, in:world) { result in
                 if case .success(let value as Int) = result { completion.resume(returning: value) }
                 else { completion.resume(throwing: ModelFailure.invalidOutput) }

@@ -51,7 +51,7 @@ enum ResultBodyView {
                 case .paragraph(let text):
                     wrapped(
                         Text(inlineMarkdown(text))
-                            .font(.system(size: compact ? 12 : 13))
+                            .font(.system(size: compact ? 13 : 14))
                             .foregroundStyle(Palette.text)
                             .lineSpacing(compact ? 2 : 6)
                             .lineLimit(nil)
@@ -63,7 +63,7 @@ enum ResultBodyView {
                 case .quote(let text):
                     wrapped(
                         Text(inlineMarkdown(text))
-                            .font(.system(size: compact ? 12 : 13).italic())
+                            .font(.system(size: compact ? 13 : 14).italic())
                             .foregroundStyle(Palette.muted)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
@@ -121,7 +121,7 @@ enum ResultBodyView {
                 .foregroundStyle(Palette.muted)
                 .frame(minWidth: 14, alignment: .trailing)
             Text(inlineMarkdown(text))
-                .font(.system(size: compact ? 12 : 13))
+                .font(.system(size: compact ? 13 : 14))
                 .foregroundStyle(Palette.text)
                 .lineSpacing(compact ? 2 : 3)
                 .fixedSize(horizontal: false, vertical: true)
@@ -146,8 +146,8 @@ enum ResultBodyView {
             }
         }
         switch level {
-        case 1: return .system(size: 22, weight: .semibold)
-        case 2: return .system(size: 14, weight: .semibold)
+        case 1: return .system(size: 25, weight: .semibold)
+        case 2: return .system(size: 17, weight: .semibold)
         case 3: return .system(size: 14, weight: .semibold)
         default: return .system(size: 12, weight: .medium)
         }
@@ -191,7 +191,7 @@ enum ResultBodyView {
         HStack(alignment: .top, spacing: 0) {
             ForEach(Array(cells.enumerated()), id: \.offset) { index, cell in
                 Text(inlineMarkdown(cell))
-                    .font(.system(size: compact ? 10 : 11, weight: emphasis ? .medium : .regular))
+                    .font(.system(size: compact ? 11 : 13, weight: emphasis ? .medium : .regular))
                     .foregroundStyle(emphasis ? Palette.text : Palette.muted)
                     .frame(
                         minWidth: compact ? 72 : 56,

@@ -1,7 +1,7 @@
 import AppKit
-import DropAgentIngest
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropIngest
+import MolisDropPasteboard
+import MolisDropShelf
 import Foundation
 
 extension AppSession {

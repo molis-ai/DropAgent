@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentIngest
+import MolisDropIngest
 import QuartzCore
 
 final class EdgeDropView: NSView {
@@ -20,7 +20,7 @@ final class EdgeDropView: NSView {
         }
         registerForDraggedTypes(IncomingDrop.draggedTypes)
         setAccessibilityRole(.group)
-        setAccessibilityLabel(Copy.t("DropAgent 轮盘", "DropAgent wheel"))
+        setAccessibilityLabel(Copy.t("molis-drop 轮盘", "molis-drop wheel"))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

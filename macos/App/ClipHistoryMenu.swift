@@ -1,6 +1,6 @@
 import AppKit
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropPasteboard
+import MolisDropShelf
 import SwiftUI
 
 struct ClipHistoryMenu: View {
@@ -123,7 +123,7 @@ private struct ClipHistoryRow: View {
                 }
                 Spacer(minLength: 0)
                 Button {
-                    session.deleteClip(record.id)
+                    session.deletionRequest = .clips([record.id], record.title)
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .semibold))
@@ -336,7 +336,7 @@ struct ClipHistoryButton: View {
         ))
         .accessibilityLabel(Copy.t("剪贴板历史", "Clipboard history"))
         .accessibilityHint(Copy.t(
-            "打开最近十条。快捷键仍直接把当前贴上架子。",
+            "打开最近十条。快捷键仍直接粘贴当前内容。",
             "Opens the last ten clips. The shortcut still pastes the current clip onto the shelf."
         ))
         .accessibilityIdentifier("shelf-paste")

@@ -1,4 +1,4 @@
-# DropAgent 对外可用版需求书
+# molis-drop 对外可用版需求书
 
 2026-12-26 · macOS 14+ · 本地试用版已构建 · 部分验收通过 · [逐项验收与限制](verification.md)
 
@@ -23,7 +23,7 @@
 | 既有约定 | 本轮目标 |
 | --- | --- |
 | 只面向已装 CLI 的用户，AI 动作跟随终端 | 用户选定的 AI 来源同时服务动作和对话。Prologue 独立可用，终端只属于三家 CLI |
-| 第一版不接云端 API | 明确开放用户经 Prologue 直连自己指定的模型服务。DropAgent 不内置共享密钥，不代收费用，不加自营转发服务或 Ollama 专用接入 |
+| 第一版不接云端 API | 明确开放用户经 Prologue 直连自己指定的模型服务。molis-drop 不内置共享密钥，不代收费用，不加自营转发服务或 Ollama 专用接入 |
 | 九家预置、按顺序自动选择、支持自定义命令 | 仅三家外部 CLI。用户明确选择执行方，保留自定义**动作**，移除自定义**命令** |
 | 轮盘松手直接执行、内嵌终端预置自动批准、剪贴板默认观察 | 外发和授权由用户控制，见第 6 节 |
 | PDF 只提取文字层，结果对照当前材料 | 支持扫描页本机 OCR，结果可回看当次执行用的材料版本 |
@@ -32,15 +32,15 @@
 
 ## 2. 当前基线与问题
 
-核对版本为 [DropAgent 主干 a7e4f53](https://github.com/molis-ai/DropAgent/commit/a7e4f53f730b363cff20ce65f32ed31c9b2d6776) 和 [Molis Prologue 主干 654115d82](https://github.com/molis-ai/molis-prologue/commit/654115d8280d1aefe64ec27f1a79730feb25c058)。当前公开下载的 [v0.2.0](https://github.com/molis-ai/DropAgent/releases/tag/v0.2.0) 早于主干的多选导出、任务恢复和编辑失败处理改进。两种来源的旧数据都要覆盖。
+核对版本为 [molis-drop 主干 a7e4f53](https://github.com/molis-ai/molis-drop/commit/a7e4f53f730b363cff20ce65f32ed31c9b2d6776) 和 [Molis Prologue 主干 654115d82](https://github.com/molis-ai/molis-prologue/commit/654115d8280d1aefe64ec27f1a79730feb25c058)。当前公开下载的 [v0.2.0](https://github.com/molis-ai/molis-drop/releases/tag/v0.2.0) 早于主干的多选导出、任务恢复和编辑失败处理改进。两种来源的旧数据都要覆盖。
 
 | 编号 | 已观察到的事实与证据 | 需要解决的问题 |
 | --- | --- | --- |
-| B1 | 主程序能编译。现有 Local 包的工作台、UI、轮盘、稳定性四组后台检查通过。[主干 CI](https://github.com/molis-ai/DropAgent/actions/runs/49034241304) 和本机两次完整检查均在 [DailyUse.swift 的保存恢复用例](../../macos/Check/DailyUse.swift#L306-L364) 失败 | P0。副本移走后报告保存成功，旧位置出现同名文件，恢复冲突。独立编辑测试未复现，根因待查。尚无用户原件被改写的证据 |
+| B1 | 主程序能编译。现有 Local 包的工作台、UI、轮盘、稳定性四组后台检查通过。[主干 CI](https://github.com/molis-ai/molis-drop/actions/runs/49034241304) 和本机两次完整检查均在 [DailyUse.swift 的保存恢复用例](../../macos/Check/DailyUse.swift#L306-L364) 失败 | P0。副本移走后报告保存成功，旧位置出现同名文件，恢复冲突。独立编辑测试未复现，根因待查。尚无用户原件被改写的证据 |
 | B2 | [实操记录](../internal-readiness/verification.md)曾发现系统保存面板返回后递归获焦崩溃。已改代码，修复后的验证覆盖后台回调和重复导出 | P0。复验真实选择器、取消和返回，确认不会崩溃或抢焦点 |
 | B3 | [引擎记录](../internal-readiness/handoff.md)中 Codex 有 13 项真实交付，Claude 隔离调用要求登录，Gemini 当时未安装。当前菜单列出九家及各自安装项 | P0。移除多余适配，分开判断安装、登录、动作和对话能力。历史记录不能证明新版本或新模型已通过 |
-| B4 | [剪贴板设置](../../macos/App/AppPreferences.swift)、[轮盘动作](../../macos/App/AppSession+Job.swift)、[终端启动](../../macos/Packages/DropAgentAgent/Sources/InteractiveLaunch.swift)存在默认记录、直接运行和跳过逐次批准行为 | P0。避免无意收集、外发或扩大权限 |
-| B5 | [PDF 提取](../../macos/Packages/DropAgentJob/Sources/PDFText.swift)只读文字层。[对照原文](../../macos/App/AppSession+Workbench.swift)按材料 ID 查当前架子 | P1。扫描页取不到字。材料后来编辑或移除，会影响旧结果对照 |
+| B4 | [剪贴板设置](../../macos/App/AppPreferences.swift)、[轮盘动作](../../macos/App/AppSession+Job.swift)、[终端启动](../../macos/Packages/MolisDropRuntime/Sources/InteractiveLaunch.swift)存在默认记录、直接运行和跳过逐次批准行为 | P0。避免无意收集、外发或扩大权限 |
+| B5 | [PDF 提取](../../macos/Packages/MolisDropJob/Sources/PDFText.swift)只读文字层。[对照原文](../../macos/App/AppSession+Workbench.swift)按材料 ID 查当前架子 | P1。扫描页取不到字。材料后来编辑或移除，会影响旧结果对照 |
 | B6 | [前台清单](../internal-readiness/verification.md#留给可占用前台的时段)仍有未实操项，后台短测不能证明长期常驻表现 | P1。真实跨应用拖放、浏览器、权限、输入法、多屏、睡眠和长时间使用均需补证据 |
 
 ## 3. 用户路径与入口
@@ -84,7 +84,7 @@
 
 ### 5.1 动作与产物
 
-以当前[动作目录](../../macos/Packages/DropAgentJob/Sources/RecipeCatalog.swift)和[动作选项](../../macos/Packages/DropAgentJob/Sources/RecipeOptions.swift)为基线。动作栏、动作池和轮盘复用同一份动作定义。下表每一行均须在零 CLI 环境走通。文字包含文本、Markdown 和已经加入材料的剪贴板文字。网页指已获取的网页材料，链接指单独的网址。
+以当前[动作目录](../../macos/Packages/MolisDropJob/Sources/RecipeCatalog.swift)和[动作选项](../../macos/Packages/MolisDropJob/Sources/RecipeOptions.swift)为基线。动作栏、动作池和轮盘复用同一份动作定义。下表每一行均须在零 CLI 环境走通。文字包含文本、Markdown 和已经加入材料的剪贴板文字。网页指已获取的网页材料，链接指单独的网址。
 
 | 能力 | 接受的材料 | 选项与可核对的产出 |
 | --- | --- | --- |
@@ -128,7 +128,7 @@
 
 **脱敏要提前告知。** 远程模型做脱敏时会先收到未脱敏内容。用户确认前必须看到这一点，可取消并改用本机提取、手动编辑后再发。不能用“工具联网关闭”暗示材料没有发送给模型，不能承诺模型已消除所有敏感信息。
 
-**原件与范围。** 使用独立副本，拒绝以软链接、硬链接替代。快照只读，结果另存。DropAgent 和内置 AI 仅在用户选定的任务范围内处理副本。外部 CLI 的真实隔离能力按验证结果展示，未确认限制时明确说明可能访问副本目录之外的文件。对有校验记录的原件，结束时核对变化、丢失或不可读，异常时标明任务未通过核对，保留可用产物并解释所依据的版本。临时拖入且无法再次访问的原件须显示未核对。
+**原件与范围。** 使用独立副本，拒绝以软链接、硬链接替代。快照只读，结果另存。molis-drop 和内置 AI 仅在用户选定的任务范围内处理副本。外部 CLI 的真实隔离能力按验证结果展示，未确认限制时明确说明可能访问副本目录之外的文件。对有校验记录的原件，结束时核对变化、丢失或不可读，异常时标明任务未通过核对，保留可用产物并解释所依据的版本。临时拖入且无法再次访问的原件须显示未核对。
 
 **本机留存。** 设置中说明材料、任务快照、对话、历史和结果的保存位置及清理影响。隐藏只移出列表。删除前说明会删除的副本、快照和结果，不能触及外部原件、其他任务、已经导出的文件或新入架的独立材料。删除本机数据不能承诺删除服务商留存。诊断默认不包含正文、完整网址参数、本地原路径或模型原始响应。
 
@@ -208,7 +208,7 @@ PDF 按页检查。优先提取可用文字层，对无文字层的扫描页使�
 
 ### 10.1 为什么这样接
 
-| 核对到的实现 | 对 DropAgent 的影响 |
+| 核对到的实现 | 对 molis-drop 的影响 |
 | --- | --- |
 | [包清单](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/package.json)标为 `@prologue/sdk 0.1.0-rc.4`、`private: true`。[根入口](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/index.ts#L115-L179)导出 `createRuntime`、`PrologueHost` 和 Run 观察接口。现成宿主从 `/node`、`/tauri` 导入 | 模型协议、会话和执行事件在 TypeScript 侧。构建时生成本地 JS 资源，运行时只用公开入口。Swift 不重写模型协议，不假设可直接从公共 npm 安装 |
 | [Tauri 适配器](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/plugin/tauri.ts#L55-L158)没有传输注入参数。[通信层](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/plugin/tauri-ipc.ts)依赖 Tauri 的窗口环境、`invoke` 和 `Channel` | 普通 WKWebView 里直接调用 `createTauriHost()` 会缺少传输。不能伪造 Tauri 全局对象，不能从应用深层导入 SDK 私有文件 |
@@ -217,7 +217,7 @@ PDF 按页检查。优先提取可用文字层，对无文字层的扫描页使�
 
 WebKit 更接近 SDK 已有的桌面运行环境。若选裸 JavaScriptCore，还要逐一核实并补齐 URL、编码、取消、结构化复制、Web Crypto 等接口。若把整个应用迁入 Tauri，会连带改动窗口、拖放和 PTY。
 
-也可以只在 DropAgent 侧按公开的 `PrologueHost` 自行适配 Swift。代价是长期维护[宿主协议](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/core/contract.ts#L895-L965)、[事务存储](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/core/storage-contract.ts#L84-L115)、钥匙串和网络规则。图片登记仍有第 10.3 节的限制。建议把这些跨应用通用的能力留在 Prologue，DropAgent 维护自己的通信和业务接口。代价是两个仓库需要配套更新。
+也可以只在 molis-drop 侧按公开的 `PrologueHost` 自行适配 Swift。代价是长期维护[宿主协议](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/core/contract.ts#L895-L965)、[事务存储](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/core/storage-contract.ts#L84-L115)、钥匙串和网络规则。图片登记仍有第 10.3 节的限制。建议把这些跨应用通用的能力留在 Prologue，molis-drop 维护自己的通信和业务接口。代价是两个仓库需要配套更新。
 
 ### 10.2 模块与调用方向
 
@@ -238,12 +238,12 @@ WebKit 更接近 SDK 已有的桌面运行环境。若选裸 JavaScriptCore，�
 沿用[当前 Swift 包依赖方向](../../macos/Package.swift)，主要调整以下三处。
 
 - **入口。** [AppSession 的可用性判断](../../macos/App/AppSession+Facts.swift#L5-L46)依赖可执行文件和 `runtimeKey`，[批量执行](../../macos/App/AppSession+Job.swift#L80-L101)传入 `AgentPresence`。改成用户选中的执行目标和独立的动作、对话、终端能力。已配置 BYOK 但找不到 CLI 时，动作和对话仍可用。仅 [CLI 分支](../../macos/App/AppSession+TUI.swift)创建 PTY。
-- **执行。** [AgentRunning](../../macos/Packages/DropAgentAgent/Sources/AgentRun.swift#L126-L149) 保留给三家 CLI。在 Agent 包定义无 UI 的执行接口，输入为已确认的任务、目标、材料内容或受限引用，异步返回事件与终态。Job 通过该接口派发 AI 动作。App 装配 CLI 适配器和 Prologue 适配器，WebKit 对象留在 App 的主线程，任务状态通过 Swift actor 串行更新，跨线程只传 `Sendable` 值。无需伪造一个“已安装”的 Prologue。
-- **交付。** [JobService](../../macos/Packages/DropAgentJob/Sources/JobService.swift#L80-L96) 目前先要求可执行文件，随后把[相对文件名和工作目录](../../macos/Packages/DropAgentJob/Sources/JobService.swift#L165-L194)交给 CLI。改为在冻结 `input/` 后分流。CLI 保留副本工作目录。BYOK 由 Swift 读取经确认的实际正文，模型只返回内容，不能决定落盘路径。提取 [RecipeOutput](../../macos/Packages/DropAgentJob/Sources/RecipeOutput.swift#L50-L90) 中的内容校验规则供两条路径共用，BYOK 不从 `work/` 猜产物。由 Job 按动作命名，校验后原子写入 `output/` 并登记一次。
+- **执行。** [AgentRunning](../../macos/Packages/MolisDropRuntime/Sources/AgentRun.swift#L126-L149) 保留给三家 CLI。在 Agent 包定义无 UI 的执行接口，输入为已确认的任务、目标、材料内容或受限引用，异步返回事件与终态。Job 通过该接口派发 AI 动作。App 装配 CLI 适配器和 Prologue 适配器，WebKit 对象留在 App 的主线程，任务状态通过 Swift actor 串行更新，跨线程只传 `Sendable` 值。无需伪造一个“已安装”的 Prologue。
+- **交付。** [JobService](../../macos/Packages/MolisDropJob/Sources/JobService.swift#L80-L96) 目前先要求可执行文件，随后把[相对文件名和工作目录](../../macos/Packages/MolisDropJob/Sources/JobService.swift#L165-L194)交给 CLI。改为在冻结 `input/` 后分流。CLI 保留副本工作目录。BYOK 由 Swift 读取经确认的实际正文，模型只返回内容，不能决定落盘路径。提取 [RecipeOutput](../../macos/Packages/MolisDropJob/Sources/RecipeOutput.swift#L50-L90) 中的内容校验规则供两条路径共用，BYOK 不从 `work/` 猜产物。由 Job 按动作命名，校验后原子写入 `output/` 并登记一次。
 
 ### 10.3 Prologue 侧需要提供的接口
 
-**实施决策。** [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) 实现了 ① 和 ③ 的模型专用范围，入口为 `@prologue/sdk/native` 的 `createNativeModelHost` 和 `resources.claimModelImage`。② 保留为共享实现的后续方案。原因是当前宿主的 Tauri 装配与应用生命周期绑定，复用整套实现会额外引入 DropAgent 无需的命令和工作区能力。Swift 侧每次只向选定的服务派发一次。
+**实施决策。** [Prologue #291](https://github.com/molis-ai/molis-prologue/pull/291) 实现了 ① 和 ③ 的模型专用范围，入口为 `@prologue/sdk/native` 的 `createNativeModelHost` 和 `resources.claimModelImage`。② 保留为共享实现的后续方案。原因是当前宿主的 Tauri 装配与应用生命周期绑定，复用整套实现会额外引入 molis-drop 无需的命令和工作区能力。Swift 侧每次只向选定的服务派发一次。
 
 | 原方案与本次取舍 | 最小可用范围 | 不能省略的约束 |
 | --- | --- | --- |
@@ -275,7 +275,7 @@ WebKit 更接近 SDK 已有的桌面运行环境。若选裸 JavaScriptCore，�
 
 ### 10.6 派发、停止与恢复
 
-**记录归属。** DropAgent 保存任务 ID、材料快照与版本、动作与选项、实际目标、授权范围、尝试及分段编号、Session 和 Run 精确引用、已知用量摘要、交付状态与文件位置。Prologue 保存执行事件和模型回执，Swift 通过产品索引关联这些记录，保留草稿和交付物。原生 Host 管钥匙串、加密存储和网络句柄。同一存储只允许一个运行实例写入，重建前先关闭旧实例或撤销其写权限。不得直接改 SDK 数据库或把命令、Key、请求体抄进诊断。会话记录可能包含输入和回答，需纳入第 6 节的留存说明和删除流程。
+**记录归属。** molis-drop 保存任务 ID、材料快照与版本、动作与选项、实际目标、授权范围、尝试及分段编号、Session 和 Run 精确引用、已知用量摘要、交付状态与文件位置。Prologue 保存执行事件和模型回执，Swift 通过产品索引关联这些记录，保留草稿和交付物。原生 Host 管钥匙串、加密存储和网络句柄。同一存储只允许一个运行实例写入，重建前先关闭旧实例或撤销其写权限。不得直接改 SDK 数据库或把命令、Key、请求体抄进诊断。会话记录可能包含输入和回答，需纳入第 6 节的留存说明和删除流程。
 
 1. **确认后再发。** 首版建议同一 BYOK 宿主一次只执行一个已确认的请求，测试连接也计入。这样可以明确每次授权对应的请求，代价是长文处理期间需等待或停止后再提问。忙时保留新草稿，不自动排队发送。动作和对话先持久化尝试 ID 与 Session 引用，再启动 Run，取得 Run 引用后立即关联。由原生层把本次确认绑定到配置和密钥版本、端点、模型、输入范围与请求次数。按段分别登记。禁用隐式重试，不配置 `defaults.retry`、`fallback` 或要求重发的 `modelAnswers`。单次调用的重试条件见[装配实现](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/composition/core/assemble-domains.ts#L365-L375)。
 2. **派发前复核。** [`beforeSingleDispatch` 只支持临时会话](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/composition/core/session-surface.ts#L256-L273)。持久会话的最终授权必须由原生宿主执行。按[网络合同](https://github.com/molis-ai/molis-prologue/blob/654115d8280d1aefe64ec27f1a79730feb25c058/packages/sdk/src/host/core/contract.ts#L832-L858)先准备一次性句柄，再执行 SDK 的派发前检查，原生发送前对同一句柄复核并消费授权。仅允许本次受支持的模型请求，复核服务地址、解析结果、重定向和凭据绑定。拒绝错误目标、过期授权或重复提交。由原生侧在发送前记下“可能已发出”，只有宿主能证明请求没有离开本机时才改记为“未发送”。
@@ -319,14 +319,14 @@ WebKit 更接近 SDK 已有的桌面运行环境。若选裸 JavaScriptCore，�
 下列命令用于回归。本次运行范围见[验收记录](verification.md)。基础检查在仓库根目录运行。
 
 ```bash
-(cd macos && swift build --jobs 1 --product DropAgent)
-(cd macos && swift run --jobs 1 DropAgentCheck)
+(cd macos && swift build --jobs 1 --product molis-drop)
+(cd macos && swift run --jobs 1 MolisDropCheck)
 ```
 
 已有独立 Review 试用版时，逐项运行后台检查。每次使用程序创建的新空目录，不指向日常资料。
 
 ```bash
-APP="macos/dist/DropAgent Review.app/Contents/MacOS/DropAgent"
+APP="macos/dist/molis-drop Review.app/Contents/MacOS/molis-drop"
 "$APP" --e2e --background --model-only
 "$APP" --e2e --background --ui-only
 "$APP" --e2e --background --workbench-only

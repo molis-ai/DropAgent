@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentPasteboard
+import MolisDropPasteboard
 import Foundation
 import SwiftUI
 
@@ -13,17 +13,17 @@ struct WindowDragHandle: NSViewRepresentable {
 
 final class WindowDragView: NSView {
     override func mouseDown(with event: NSEvent) {
-        guard let panel = window as? DropAgentPanel, panel.userResizing == false else { return }
+        guard let panel = window as? MolisDropPanel, panel.userResizing == false else { return }
         panel.beginUserMove(at: panel.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let panel = window as? DropAgentPanel else { return }
+        guard let panel = window as? MolisDropPanel else { return }
         panel.continueUserMove(at: panel.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func mouseUp(with event: NSEvent) {
-        (window as? DropAgentPanel)?.endUserMove()
+        (window as? MolisDropPanel)?.endUserMove()
     }
 
     override func resetCursorRects() {
@@ -31,7 +31,7 @@ final class WindowDragView: NSView {
     }
 }
 
-final class DropAgentPanel: NSPanel {
+final class MolisDropPanel: NSPanel {
     var onMouseInsideChange: ((Bool) -> Void)?
     var onUserMoved: (() -> Void)?
     private(set) var userMoving = false
@@ -47,7 +47,7 @@ final class DropAgentPanel: NSPanel {
     override var canBecomeMain: Bool { true }
 
     override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
-        if DropAgentPaths.offscreen && place != .out {
+        if MolisDropPaths.offscreen && place != .out {
             fputs("e2e: fail attempted to show workbench panel\n", stderr)
             exit(1)
         }
@@ -130,7 +130,7 @@ enum LivePanelChrome {
     static let dockShadowPad: CGFloat = 36
     static let paperShadowRadius: CGFloat = 16
     static let paperShadowY: CGFloat = 8
-    static let cardRadius: CGFloat = 12
+    static let cardRadius: CGFloat = 17
     static let sidebarWidth: CGFloat = 213
     static let floatExpandDuration: TimeInterval = 0.28
     static let scrollGutter: CGFloat = 12
@@ -217,7 +217,7 @@ final class PaperHostView<Content: View>: NSHostingView<Content> {
 }
 
 extension View {
-    func dropAgentPaper() -> some View {
+    func molisDropPaper() -> some View {
         clipShape(RoundedRectangle(cornerRadius: LivePanelChrome.cardRadius, style: .continuous))
             .compositingGroup()
             .shadow(

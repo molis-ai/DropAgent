@@ -1,10 +1,11 @@
 import AppKit
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropPasteboard
+import MolisDropShelf
 import SwiftUI
 
 struct WorkbenchSidebar: View {
     @ObservedObject var session: AppSession
+    @State private var showWheel = false
     @State private var allClips = false
     @State private var expandedFolders: Set<String> = []
 
@@ -68,7 +69,7 @@ struct WorkbenchSidebar: View {
                                         onOpen: { session.openItem(item) },
                                         onCopy: { session.copyItem(item) },
                                         onHide: { session.hideResult(record.id) },
-                                        onDelete: { session.deleteResult(record.id) },
+                                        onDelete: { session.deletionRequest = .result(record.id, record.title) },
                                         session: session
                                     )
                                     .id("result-" + record.id.rawValue)
@@ -134,22 +135,38 @@ struct WorkbenchSidebar: View {
                     ProgressView().controlSize(.mini)
                     Text(Copy.t("正在复制…", "Copying…"))
                 } else {
-                    Text(session.paneFocus == .input && session.selectedItems.count > 1
-                        ? Copy.t("已选 \(session.selectedItems.count) 份材料", "\(session.selectedItems.count) files selected")
-                        : Copy.t("副本工作区", "Working copies"))
+                    Button { showWheel.toggle() } label: {
+                        Label(Copy.t("文件轮盘", "File wheel"), systemImage: "circle.hexagongrid")
+                    }
+                    .buttonStyle(QuietButtonStyle(subtle: true))
+                    .popover(isPresented: $showWheel, arrowEdge: .trailing) {
+                        FileWheelMenu(session: session) { showWheel = false }
+                    }
+                    Spacer(minLength: 0)
+                    if selectionCount > 1 {
+                        Text(Copy.t("已选 \(selectionCount) 项", "\(selectionCount) selected"))
+                    } else {
+                        Text(Copy.t("\(session.prefs.pasteHotKey.label) 粘贴", "\(session.prefs.pasteHotKey.label) Paste"))
+                    }
                 }
-                Spacer()
-                Text(Copy.t("\(session.prefs.pasteHotKey.label) 粘贴", "\(session.prefs.pasteHotKey.label) Paste"))
-                    .lineLimit(1)
             }
-            .font(.system(size: 10.5))
-            .foregroundStyle(Palette.faint)
-            .padding(16)
+            .font(.system(size: 11.5)).lineLimit(1)
+            .foregroundStyle(Palette.muted)
+            .frame(height: 46)
+            .padding(.horizontal, 10)
         }
         .background(Palette.panel2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("workbench-sidebar")
         .background(AccessibleID(identifier: "workbench-sidebar").frame(width: 0, height: 0).allowsHitTesting(false))
+    }
+
+    private var selectionCount: Int {
+        switch session.paneFocus {
+        case .input: session.selectedItems.count
+        case .result: session.selectedResults.count
+        case .clipboard: session.clipSelection.count
+        }
     }
 
     private var listingQuery: Bool { session.shelfQuery.isEmpty == false }
@@ -243,7 +260,7 @@ struct WorkbenchSidebar: View {
             onOpen: { session.openItem(item) },
             onCopy: { session.copyItem(item) },
             onHide: { session.hideItem(item.id) },
-            onDelete: { session.deleteItem(item.id) },
+            onDelete: { session.deletionRequest = .material(item.id, item.title) },
             session: session
         )
     }
@@ -275,8 +292,8 @@ struct WorkbenchFileRow: View {
                 .foregroundStyle(tone.ink)
                 .frame(width: 16)
             Text(item.title)
-                .font(.system(size: 12))
-                .foregroundStyle(selected ? Palette.text : Palette.muted)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(Palette.text)
                 .lineLimit(1)
                 .truncationMode(.middle)
             if caption.isEmpty == false && showsActions == false {
@@ -287,7 +304,7 @@ struct WorkbenchFileRow: View {
             Spacer(minLength: 0)
             if !showsActions { statusMark }
         }
-        .padding(.trailing, showsActions ? 68 : 0)
+        .padding(.trailing, showsActions ? 24 : 0)
         .contentShape(Rectangle())
         .onTapGesture {
             let now = Date()
@@ -301,8 +318,11 @@ struct WorkbenchFileRow: View {
         }
         .padding(.leading, 9 + WorkbenchSidebarLayout.fileIndent)
         .padding(.trailing, 4)
-        .frame(height: 31)
+        .frame(height: 33)
         .background(fill)
+        .overlay(alignment: .leading) {
+            if selected { Circle().fill(Palette.text).frame(width: 5, height: 5).padding(.leading, 8).allowsHitTesting(false) }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .trailing) {
             if showsActions {
@@ -330,7 +350,7 @@ struct WorkbenchFileRow: View {
         .accessibilityAction { onSelect(false) }
         .accessibilityAction(named: Copy.t("复制", "Copy"), onCopy)
         .accessibilityAction(named: Copy.t("隐藏", "Hide from list"), onHide)
-        .accessibilityAction(named: Copy.t("删除副本", "Delete copy"), onDelete)
+        .accessibilityAction(named: isResult ? Copy.t("删除结果和执行记录", "Delete result and run history") : Copy.t("删除工作副本", "Delete working copy"), onDelete)
     }
 
     private var showsActions: Bool { hovering || selected }
@@ -385,7 +405,7 @@ private struct WorkbenchClipRow: View {
                 WorkbenchRowActions(
                     copy: { session.makeClipCurrent(record.id) },
                     admit: admit,
-                    delete: { session.deleteClip(record.id) },
+                    delete: { session.deletionRequest = .clips([record.id], record.title) },
                     enabled: true,
                     copyEnabled: canUse,
                     admitEnabled: canUse,
@@ -399,8 +419,11 @@ private struct WorkbenchClipRow: View {
         .foregroundStyle(Palette.text)
         .padding(.leading, 9 + WorkbenchSidebarLayout.fileIndent)
         .padding(.trailing, 4)
-        .frame(height: 31)
+        .frame(height: 33)
         .background(fill)
+        .overlay(alignment: .leading) {
+            if selected { Circle().fill(Palette.text).frame(width: 5, height: 5).padding(.leading, 8).allowsHitTesting(false) }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .onHover { hovering = $0 }
         .onDrag { session.beginClipDrag(starting: record.id) }
@@ -411,7 +434,7 @@ private struct WorkbenchClipRow: View {
         .accessibilityIdentifier("clip-row-\(record.id.rawValue)")
         .accessibilityAction(named: Copy.t("复制", "Copy")) { session.makeClipCurrent(record.id) }
         .accessibilityAction(named: Copy.t("加入材料", "Add to materials"), admit)
-        .accessibilityAction(named: Copy.t("删除记录", "Delete clip")) { session.deleteClip(record.id) }
+        .accessibilityAction(named: Copy.t("删除记录", "Delete clip")) { session.deletionRequest = .clips([record.id], record.title) }
     }
 
     private func admit() {
@@ -422,7 +445,7 @@ private struct WorkbenchClipRow: View {
     }
 }
 
-private struct WorkbenchRowActions: View {
+private struct WorkbenchRowActions: NSViewRepresentable {
     var copy: (() -> Void)?
     var admit: (() -> Void)?
     var hide: (() -> Void)?
@@ -435,47 +458,64 @@ private struct WorkbenchRowActions: View {
     var hideID = ""
     var deleteID = ""
 
-    var body: some View {
-        HStack(spacing: 0) {
-            if let copy {
-                action("doc.on.doc", Copy.t("复制", "Copy"), copyID, enabled && copyEnabled, copy)
-            }
-            if let admit {
-                action("tray.and.arrow.down", Copy.t("加入材料", "Add to materials"), admitID, enabled && admitEnabled, admit)
-            }
-            if let hide {
-                action("xmark", Copy.t("隐藏（列表拿掉，副本还在）", "Hide from list, keep the copy"), hideID, enabled, hide)
-            }
-            if let delete {
-                Button(action: delete) {
-                    Image(systemName: "trash")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(Palette.danger)
-                }
-                .buttonStyle(IconButtonStyle(size: 24))
-                .disabled(!enabled)
-                .help(Copy.t("删除副本", "Delete copy"))
-                .accessibilityLabel(Copy.t("删除副本", "Delete copy"))
-                .accessibilityIdentifier(deleteID)
-                .background(AccessibleID(identifier: deleteID).frame(width: 0, height: 0).allowsHitTesting(false))
-            }
+    final class Coordinator: NSObject {
+        var handlers: [String: () -> Void] = [:]
+        @objc func triggerRowCommand(_ sender: NSMenuItem) {
+            if let id = sender.identifier?.rawValue { handlers[id]?() }
         }
     }
 
-    private func action(_ symbol: String, _ label: String, _ identifier: String, _ on: Bool, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: symbol)
-                .font(.system(size: 9, weight: .semibold))
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        button.isBordered = false
+        (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+        button.imagePosition = .imageOnly
+        button.focusRingType = .exterior
+        button.autoenablesItems = false
+        return button
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
+        CGSize(width: 24, height: 26)
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        let name = Copy.t("更多操作", "More actions")
+        button.toolTip = name
+        button.setAccessibilityLabel(name)
+        button.setAccessibilityIdentifier(deleteID + "-menu")
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let title = menu.addItem(withTitle: "", action: nil, keyEquivalent: "")
+        title.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: name)
+        coordinator.handlers.removeAll()
+        func append(_ label: String, _ id: String, _ available: Bool, _ handler: @escaping () -> Void) {
+            let item = menu.addItem(withTitle: label, action: #selector(Coordinator.triggerRowCommand(_:)), keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier(id)
+            item.isEnabled = available
+            item.target = coordinator
+            coordinator.handlers[id] = handler
         }
-        .buttonStyle(IconButtonStyle(size: 24))
-        .disabled(!on)
-        .help(label)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier)
-        .background(AccessibleID(identifier: identifier).frame(width: 0, height: 0).allowsHitTesting(false))
+        if let copy { append(Copy.t("复制", "Copy"), copyID, enabled && copyEnabled, copy) }
+        if let admit { append(Copy.t("加入材料", "Add to materials"), admitID, admitEnabled, admit) }
+        if let hide { append(Copy.t("从列表隐藏，保留副本", "Hide from list, keep copy"), hideID, enabled, hide) }
+        if let delete {
+            menu.addItem(.separator())
+            append(deletionLabel, deleteID, enabled, delete)
+        }
+        button.menu = menu
+    }
+
+    private var deletionLabel: String {
+        if admit != nil { return Copy.t("删除记录…", "Delete clip…") }
+        return deleteID == "delete-result" ? Copy.t("删除结果和执行记录…", "Delete result and run history…")
+            : Copy.t("删除工作副本…", "Delete working copy…")
     }
 }
 
 private enum WorkbenchSidebarLayout {
-    static let fileIndent: CGFloat = 12
+    static let fileIndent: CGFloat = 10
 }

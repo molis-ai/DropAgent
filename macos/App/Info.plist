@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleExecutable</key>
-	<string>DropAgent</string>
+	<string>molis-drop</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.dropagent</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>DropAgent</string>
+	<string>molis-drop</string>
 	<key>CFBundleIconFile</key>
-	<string>DropAgent</string>
+	<string>molis-drop</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,22 +27,22 @@
 	<key>LSMultipleInstancesProhibited</key>
 	<true/>
 	<key>CFBundleDisplayName</key>
-	<string>DropAgent</string>
+	<string>molis-drop</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSAccessibilityUsageDescription</key>
-	<string>DropAgent 读取前台浏览器窗口的地址和标题，用来把当前页放到架子上。</string>
+	<string>molis-drop 读取前台浏览器窗口的地址和标题，用来把当前页加入工作区。</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>DropAgent 读取当前 Safari、Chrome 或 Edge 的地址和标题，用来把网页放到架子上。</string>
+	<string>molis-drop 读取当前 Safari、Chrome 或 Edge 的地址和标题，用来把网页加入工作区。</string>
 	<key>NSScreenCaptureUsageDescription</key>
-	<string>DropAgent 给当前前台窗口拍一张图，和网页正文一起放在架子上。</string>
+	<string>molis-drop 给当前前台窗口拍一张图，和网页正文一起加入工作区。</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>DropAgent 材料</string>
+			<string>molis-drop 材料</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>

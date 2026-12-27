@@ -1,6 +1,6 @@
 import AppKit
-import DropAgentIngest
-import DropAgentPasteboard
+import MolisDropIngest
+import MolisDropPasteboard
 import Foundation
 
 extension AppSession {
@@ -270,8 +270,8 @@ extension AppSession {
         }
         let toStage = ClipboardStaging.filesToAdmit(
             payload: payload,
-            inboxRoot: DropAgentPaths.inbox,
-            jobsRoot: DropAgentPaths.jobs,
+            inboxRoot: MolisDropPaths.inbox,
+            jobsRoot: MolisDropPaths.jobs,
             suppress: !stageFiles || isAdmittingFiles || (isObservedBoard && !prefs.stageCopiedFiles)
         )
         if toStage.isEmpty == false {

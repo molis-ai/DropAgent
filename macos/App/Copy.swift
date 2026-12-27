@@ -1,5 +1,5 @@
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 enum Copy {
@@ -72,16 +72,17 @@ enum Copy {
         "开始运行": "Starting", "收尾": "Finishing", "在写结果": "Writing result",
         "在写文件": "Writing file", "工具调用": "Using a tool", "工具调用完成": "Tool finished",
         "联网": "Accessing the network", "思考中": "Thinking", "进行中": "In progress",
+        "处理被取消，可以重新运行。": "Canceled. You can run this again.",
         "失败": "Failed", "等待授权": "Waiting for approval", "写入 output/": "Saving the result",
         "正在收取结果": "Collecting the result", "正在读取材料": "Reading materials",
         "正在查找任务材料": "Locating materials", "正在整理交付文件": "Preparing the result",
-        "Agent 正在处理材料": "Processing materials", "任务失败": "The task failed.",
+        "正在处理材料": "Processing materials", "任务失败": "The task failed.",
         "上次处理已中断，请重新选择动作。": "Processing was interrupted. Choose an action to try again.",
         "原件中途变了，结果按副本做的": "The original changed. This result uses the staged copy.",
         "这次没有生成文件": "No usable file was produced.",
         "抽取结果不是有效的 JSON 对象，请重试。": "Invalid JSON. Try the extraction again.",
         "抽取结果缺少所选字段或 JSON 格式有误，请重试。": "The JSON is invalid or missing the requested fields. Try again.",
-        "未找到所选终端 Agent": "The selected agent was not found.",
+        "未找到所选终端工具": "The selected CLI was not found.",
         "终端长时间没有响应，请检查登录状态后重试。": "The runtime timed out. Check sign-in and retry.",
         "终端输出过大，请缩小材料范围后重试。": "The response was too large. Try fewer materials.",
         "执行器已变化，请重新确认。": "The runtime changed. Review the action again.",
@@ -90,11 +91,11 @@ enum Copy {
         "无法写入任务目录，请检查工作区权限。": "Check write access to the job folder.",
         "打不开这张图": "This image cannot be opened.", "打不开这份 PDF": "This PDF cannot be opened.",
         "这份 PDF 有密码，抽不出文字": "This PDF is password-protected. Use an unlocked copy.",
-        "任务失败，当前执行环境未通过登录验证。请检查登录状态或更换 Agent。": "Sign-in failed in the current runtime. Check your login or choose another agent.",
-        "任务失败，请先在本机终端登录该 Agent 后重试": "Sign in to this agent in Terminal, then try again.",
-        "任务失败，Agent 额度不足或请求过于频繁，请稍后重试": "Usage or rate limit reached. Try again later.",
-        "任务失败，命令参数不兼容，请检查 Agent 版本": "Unsupported command options. Check the agent version.",
-        "任务失败，Agent 需要授权，可改用终端处理": "The agent needs approval. Try a terminal session.",
+        "任务失败，当前执行环境未通过登录验证。请检查登录状态或切换终端工具。": "Sign-in failed in the current runtime. Check your login or choose another CLI.",
+        "任务失败，请先在本机终端登录该工具后重试": "Sign in to this CLI in Terminal, then try again.",
+        "任务失败，服务额度不足或请求过于频繁，请稍后重试": "Usage or rate limit reached. Try again later.",
+        "任务失败，命令参数不兼容，请检查终端工具版本": "Unsupported command options. Check the CLI version.",
+        "任务失败，操作需要授权，可改用终端处理": "The CLI needs approval. Try a terminal session.",
         "任务失败，请检查网络连接后重试": "Check your connection and try again.",
         "已请求 Workspace Sandbox，实际限制由执行器提供": "Workspace sandbox requested",
         "未确认工作区限制，仍在副本目录跑": "Working on copies. Workspace limits are unconfirmed.",
@@ -154,7 +155,7 @@ enum Copy {
     static var otherShort: String { t("对话", "Chat") }
 
     static var otherBlurb: String {
-        t("将指令和选中材料发送给 Agent 终端", "Send instructions and selected files to the agent terminal.")
+        t("将指令和选中材料发送给所选终端", "Send instructions and selected files to the selected terminal.")
     }
 
     static func recipeStored(_ stored: String?) -> String {

@@ -1,8 +1,8 @@
 import AppKit
-import DropAgentAgent
-import DropAgentJob
-import DropAgentIngest
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropJob
+import MolisDropIngest
+import MolisDropShelf
 
 /// Exercises the shipped SDK and actual WebKit bridge without a key or network.
 @MainActor enum ModelE2E {
@@ -20,6 +20,7 @@ import DropAgentShelf
             return
         }
         #endif
+        try profileUpgrade()
         try await renderPanels()
         let capture = Capture()
         let connection = ModelConnection(endpoint: "https://example.org/v1/chat/completions", model: "test")
@@ -79,10 +80,10 @@ import DropAgentShelf
         defer { board.releaseGlobally() }
         let old = Data(#"{"tuiEngine":"codex","selectedCustomID":"retired","customRuntimes":[{"id":"retired"}]}"#.utf8)
         let legacyPrefs = Data(#"{"language":"zh","observeClipboard":true,"stageCopiedFiles":true}"#.utf8)
-        try old.write(to:DropAgentPaths.settingsFile, options:.withoutOverwriting)
-        try legacyPrefs.write(to:DropAgentPaths.prefsFile, options:.withoutOverwriting)
+        try old.write(to:MolisDropPaths.settingsFile, options:.withoutOverwriting)
+        try legacyPrefs.write(to:MolisDropPaths.prefsFile, options:.withoutOverwriting)
         // A crash after making the backup must allow an idempotent restart.
-        let backup = DropAgentPaths.settingsFile.appendingPathExtension("before-prologue")
+        let backup = MolisDropPaths.settingsFile.appendingPathExtension("before-prologue")
         try old.write(to:backup, options:.withoutOverwriting)
         for _ in 0..<2 {
             let migrated = AppSession(jobRunner:RecipeStubAgent(),dragBoard:board,clipboardBoard:board)
@@ -91,8 +92,8 @@ import DropAgentShelf
                   !migrated.prefs.observeClipboard, !migrated.prefs.stageCopiedFiles,
                   migrated.prefs.language == .zh, migrated.protectedFiles.isEmpty,
                   try Data(contentsOf:backup) == old,
-                  try Data(contentsOf:DropAgentPaths.prefsFile.appendingPathExtension("before-prologue")) == legacyPrefs,
-                  try !String(contentsOf:DropAgentPaths.settingsFile,encoding:.utf8).contains("retired")
+                  try Data(contentsOf:MolisDropPaths.prefsFile.appendingPathExtension("before-prologue")) == legacyPrefs,
+                  try !String(contentsOf:MolisDropPaths.settingsFile,encoding:.utf8).contains("retired")
             else { throw ModelFailure.storage }
         }
         let session = AppSession(jobRunner:RecipeStubAgent(),dragBoard:board,clipboardBoard:board)
@@ -102,8 +103,24 @@ import DropAgentShelf
         let target = ModelConnection(name:"日常整理",endpoint:"https://api.deepseek.com/chat/completions",model:"deepseek-flash")
         session.models = [target]
         session.settings.connectionID = target.id
-        let sample = DropAgentPaths.root.appendingPathComponent("青松项目.md")
-        try Data("青松计划  ·  评审记录\n\n批次 7319，验收预算为 4620 元。张三负责提交验收报告。".utf8).write(to:sample)
+        let sample = MolisDropPaths.root.appendingPathComponent("青松计划 · 评审记录.md")
+        let notes = """
+        # 青松计划 · 评审记录
+
+        12 月 22 日，团队复核了第 7319 批样品。外观和尺寸均符合预期，包装还需要再做一次跌落测试。
+
+        ## 交付安排
+
+        | 事项 | 负责人 | 截止日 |
+        | --- | --- | --- |
+        | 补测外包装 | 林然 | 12 月 24 日 |
+        | 提交验收报告 | 张三 | 12 月 26 日 |
+
+        ## 预算与风险
+
+        本批验收预算为 **4,620 元**，费用含往返运费。若补测未通过，先暂停发货，再与供应商确认替换方案。
+        """
+        try Data(notes.utf8).write(to: sample)
         guard let item = session.ingest.admit(urls:[sample]).admitted.first else { throw ModelFailure.storage }
         session.refresh()
         session.selectMaterial(item.id)
@@ -120,7 +137,7 @@ import DropAgentShelf
             guard let bitmap = host.bitmapImageRepForCachingDisplay(in:host.bounds) else { throw ModelFailure.invalidOutput }
             host.cacheDisplay(in:host.bounds,to:bitmap)
             guard let bytes = bitmap.representation(using:.png,properties:[:]) else { throw ModelFailure.invalidOutput }
-            try bytes.write(to:DropAgentPaths.root.appendingPathComponent("ui/" + title + ".png"))
+            try bytes.write(to:MolisDropPaths.root.appendingPathComponent("ui/" + title + ".png"))
         }
         let regularSize = host.frame.size
         func compactCapture(_ name:String) async throws {
@@ -128,6 +145,35 @@ import DropAgentShelf
             try await capture(name + "-compact")
             window.setContentSize(regularSize)
         }
+        for (title, content) in [("补测安排.md", "# 外包装复测\n\n周五上午，核对三批样品。"),
+                                 ("验收清单.txt", "尺寸、外观、包装与交付日期")] {
+            let file = MolisDropPaths.root.appendingPathComponent(title)
+            try Data(content.utf8).write(to: file)
+            _ = session.ingest.admit(urls: [file])
+        }
+        _ = try session.job.saveReply("周五复验包装。", title: "本周待办.md")
+        _ = try session.job.saveReply("已核对的预算为 4,620 元。", title: "预算摘要.md")
+        for text in ["供应商反馈已收到", "交付日期改到周五", "周四下午三点复核"] {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            session.notePasteboard(board, stageFiles: false)
+        }
+        session.refresh()
+        session.selectMaterial(item.id)
+        try await capture("material")
+        session.setAppearance(.dark)
+        try await capture("material-dark")
+        session.setAppearance(.light)
+        session.directoryVisible = false
+        try await compactCapture("reading")
+        session.directoryVisible = true
+        session.addOwnModel()
+        try await capture("add-model")
+        try await compactCapture("add-model")
+        guard session.enteringKey else { throw ModelFailure.invalid }
+        session.settingsOpen = false
+        try await Task.sleep(for: .milliseconds(200))
+        guard !session.enteringKey else { throw ModelFailure.invalid }
         session.configureAI()
         try await capture("models")
         try await compactCapture("models")
@@ -144,12 +190,114 @@ import DropAgentShelf
         session.excludedAttachments.insert(item.id)
         try await capture("model-chat")
         try await compactCapture("model-chat")
+        try await verifyComposer(host, session: session)
         session.resetModelContext()
+        #if DEBUG
+        do {
+            try await answerSaveFailure(session, capture: capture)
+        } catch {
+            try? await ModelVault.shared.clearDiagnosticHistoryKey()
+            throw error
+        }
+        try await ModelVault.shared.clearDiagnosticHistoryKey()
+        #endif
         window.contentView = nil
     }
 
+
+    private static func verifyComposer(_ host: NSView, session: AppSession) async throws {
+        func field(_ view: NSView) -> NSTextField? {
+            if let input = view as? NSTextField, input.delegate is ComposerField.Coordinator { return input }
+            return view.subviews.lazy.compactMap { field($0) }.first
+        }
+        guard let input = field(host), input.accessibilityLabel()?.contains(session.tuiTitle) == true,
+              let delegate = input.delegate as? ComposerField.Coordinator else { throw ModelFailure.invalid }
+        let shortHeight = input.frame.height
+        session.promptText = "第一段\n第二段\n第三段"
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        guard input.frame.height > shortHeight, input.stringValue == session.promptText else { throw ModelFailure.invalidOutput }
+        let editor = NSTextView()
+        let range = NSRange(location: 0, length: 0)
+        editor.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0), replacementRange: range)
+        let enter = #selector(NSResponder.insertNewline(_:))
+        guard editor.hasMarkedText(), !delegate.control(input, textView: editor, doCommandBy: enter),
+              session.pendingQuestion == nil else { throw ModelFailure.invalid }
+        editor.unmarkText()
+        guard delegate.control(input, textView: editor, doCommandBy: #selector(NSResponder.insertLineBreak(_:))),
+              editor.string.contains("\n"), session.pendingQuestion == nil,
+              delegate.control(input, textView: editor, doCommandBy: enter),
+              session.pendingQuestion?.text == session.promptText, session.modelTask == nil else { throw ModelFailure.invalid }
+        session.pendingQuestion = nil
+        session.promptText = ""
+        print("Composer target, multiline sizing, marked input, line break and review before sending passed")
+    }
+
+    #if DEBUG
+    // Accept a real SDK response, then make the destination unavailable until retry.
+    private static func answerSaveFailure(_ session: AppSession, capture: (String) async throws -> Void) async throws {
+        let history = session.chatFolder
+        let backup = MolisDropPaths.root.appendingPathComponent("held-conversations")
+        let calls = Capture()
+        session.diagnosticTransport = ModelTransport { request, _, frame in
+            guard let data = request.httpBody else { throw ModelFailure.invalid }
+            await calls.add(data)
+            try FileManager.default.moveItem(at: history, to: backup)
+            try Data("blocked".utf8).write(to: history, options: .withoutOverwriting)
+            try await frame("data: {\"choices\":[{\"delta\":{\"content\":\"验收报告由张三提交。\"},\"finish_reason\":\"stop\"}]}\n\n")
+            try await frame("data: [DONE]\n\n")
+        }
+        defer { session.diagnosticTransport = nil }
+        session.promptText = "根据记录回答\n谁负责提交验收报告？"
+        session.requestChatSend()
+        guard let question = session.pendingQuestion else { throw ModelFailure.invalid }
+        session.pendingQuestion = nil
+        session.sendChat(question)
+        await session.modelTask?.value
+        guard let chat = session.conversation, session.answerNeedsSaving,
+              chat.turns.last?.answer?.text == "验收报告由张三提交。", chat.turns.last?.failure == nil,
+              session.promptText.isEmpty, !session.canSendToTUI else { throw ModelFailure.invalidOutput }
+        try await capture("answer-not-saved")
+        session.resetModelContext()
+        session.sendChat(question)
+        guard session.conversation?.id == chat.id, session.modelTask == nil else { throw ModelFailure.storage }
+        try FileManager.default.removeItem(at: history)
+        try FileManager.default.moveItem(at: backup, to: history)
+        await session.retryAnswerSave()
+        guard !session.answerNeedsSaving, await calls.requests.count == 1 else { throw ModelFailure.storage }
+        let file = history.appendingPathComponent(chat.id.uuidString + ".sealed")
+        session.resetModelContext()
+        session.openChat(file)
+        await session.modelTask?.value
+        guard session.conversation?.turns.count == 1,
+              session.conversation?.turns.last?.question == question.text,
+              session.conversation?.turns.last?.answer?.text == "验收报告由张三提交。",
+              await calls.requests.count == 1 else { throw ModelFailure.storage }
+        session.resetModelContext()
+        print("Answer recovered after disk failure, one provider request and one sealed turn")
+    }
+    #endif
+
+    private static func profileUpgrade() throws {
+        let base = MolisDropPaths.root.appendingPathComponent("profile-upgrade")
+        let fm = FileManager.default
+        for (bundle, suffix) in [("local.dropagent", ""), ("local.dropagent.daily", " Local"), ("local.dropagent.review", " Review")] {
+            func selected() -> URL { MolisDropPaths.profileRoot(base: base, bundleID: bundle) }
+            let current = base.appendingPathComponent("molis-drop" + suffix, isDirectory: true)
+            let legacy = base.appendingPathComponent("DropAgent" + suffix, isDirectory: true)
+            guard selected() == current else { throw ModelFailure.storage }
+            try fm.createDirectory(at: legacy, withIntermediateDirectories: true)
+            let old = legacy.appendingPathComponent("shelf.json")
+            try Data("existing".utf8).write(to: old)
+            guard selected() == legacy else { throw ModelFailure.storage }
+            try fm.createDirectory(at: current, withIntermediateDirectories: true)
+            guard selected() == current, try String(contentsOf: old, encoding: .utf8) == "existing" else { throw ModelFailure.storage }
+        }
+        print("Default, Local and Review profiles passed")
+    }
+
     private static func imageExamples() throws -> [Item] {
-        let root = DropAgentPaths.root
+        let root = MolisDropPaths.root
         let ingest = IngestService(shelf: ShelfStore(fileURL:root.appendingPathComponent("photos.json")),
                                    inboxRoot:root.appendingPathComponent("Pictures"))
         var items: [Item] = []
@@ -173,7 +321,7 @@ import DropAgentShelf
     }
 
     private static func verifyImages(bridge: PrologueBridge, capture: Capture) async throws {
-        let root = DropAgentPaths.root
+        let root = MolisDropPaths.root
         let items = try imageExamples()
         let selected = try await ModelMaterial.prepare([items[0]],includeImages:true)
         let other = try await ModelMaterial.prepare([items[1]],includeImages:true)
@@ -228,10 +376,10 @@ extension ModelE2E {
             app.chooseModel(initial)
             guard app.currentModel == initial else { throw ModelFailure.invalid }
             func report(_ line: String) { print(line); fflush(stdout) }
-            let src = DropAgentPaths.root.appendingPathComponent("sample.md")
+            let src = MolisDropPaths.root.appendingPathComponent("sample.md")
             try Data("青松计划，批次 7319。张三须在 2027 年 1 月 4 日提交验收报告。联系电话 13800138000。".utf8).write(to:src)
             guard let item = app.ingest.admit(urls:[src]).admitted.first else { throw ModelFailure.invalid }
-            let src2 = DropAgentPaths.root.appendingPathComponent("sample2.md")
+            let src2 = MolisDropPaths.root.appendingPathComponent("sample2.md")
             try Data("青松计划，确认预算 4620 元。李四说：“要先验收，再交付。”".utf8).write(to:src2)
             guard let second = app.ingest.admit(urls:[src2]).admitted.first else { throw ModelFailure.invalid }
             let flags = Set(CommandLine.arguments)
@@ -307,7 +455,7 @@ extension ModelE2E {
                     guard let result = app.shelf.results().first(where: { $0.output?.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == id.rawValue }),
                           let url = result.output, result.status == .done else { throw ModelFailure.invalidOutput }
                     let text = try String(contentsOf:url,encoding:.utf8)
-                    guard !text.isEmpty, !text.contains(DropAgentPaths.root.path),
+                    guard !text.isEmpty, !text.contains(MolisDropPaths.root.path),
                           (action != .brief && action != .shortcut || text.contains("7319") && text.contains("4620")),
                           (option != "todos" || text.contains("张三") && text.contains("报告")),
                           (option != "quotes" || text.contains("要先验收，再交付")),

@@ -78,10 +78,11 @@ struct WorkRunningView: View {
                 Text(waiting ? Copy.t("等待授权", "Waiting for approval") : Copy.t("正在副本里运行", "Running on a copy"))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.text)
-                Text(event.isEmpty ? Copy.t("正在准备副本", "Preparing a copy") : Copy.jobMessage(event))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !waiting {
+                    Text(event.isEmpty ? Copy.t("正在准备副本", "Preparing a copy") : Copy.jobMessage(event))
+                        .font(.system(size: 12)).foregroundStyle(Palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if waiting {
                     Text(waitCopy)
                         .font(.system(size: 11.5))
@@ -95,7 +96,7 @@ struct WorkRunningView: View {
             }
             Spacer(minLength: 8)
             Button(action: onCancel) {
-                Text(Copy.t("取消", "Cancel"))
+                Text(Copy.t("停止", "Stop"))
             }
             .buttonStyle(QuietButtonStyle())
             .accessibilityLabel(Copy.t("取消这次副本任务", "Cancel this copy job"))

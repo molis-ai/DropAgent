@@ -13,6 +13,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Show Swift
         run: swift --version
-      - name: DropAgentCheck
+      - name: MolisDropCheck
         working-directory: macos
-        run: swift run DropAgentCheck
+        run: swift run MolisDropCheck

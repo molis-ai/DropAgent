@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentShelf
+import MolisDropShelf
 import SwiftUI
 
 struct ResultPane: View {

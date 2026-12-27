@@ -1,9 +1,9 @@
 import AppKit
-import DropAgentAgent
-import DropAgentIngest
-import DropAgentJob
-import DropAgentPasteboard
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropIngest
+import MolisDropJob
+import MolisDropPasteboard
+import MolisDropShelf
 import PDFKit
 import SwiftTerm
 import SwiftUI
@@ -11,7 +11,7 @@ import SwiftUI
 @MainActor
 enum WorkbenchE2E {
     static func run(session: AppSession, window: NSWindow, host: NSView) async {
-        let out = DropAgentPaths.root.appendingPathComponent("ui")
+        let out = MolisDropPaths.root.appendingPathComponent("ui")
         session.setLanguage(.zh)
         session.setAppearance(.light)
         session.tryOnboardingSample()
@@ -38,11 +38,20 @@ enum WorkbenchE2E {
         require(sample.parts.first?.url != sample.sourceURL, "preview must use a copy")
         await verifyPDF(host, sample: sample, pageImage: out.appendingPathComponent("01a-pdfkit-page.png"))
         require(contains(host, "shelf-search") && contains(host, "shelf-add"), "search field or add button missing")
-        require(contains(host, "item-copy") && contains(host, "hide-item") && contains(host, "delete-item"), "material row actions missing")
+        let materialMenu = verifyMenu(host, "delete-item-menu", actions: ["item-copy", "hide-item", "delete-item"])
+        require(materialMenu.items.last?.title.contains("工作副本") == true, "material menu does not identify the copy")
+        guard session.clipboardBoard.name != NSPasteboard.general.name else { fail("expected private test pasteboard") }
+        materialMenu.performActionForItem(at: 1)
+        require(session.copiedID == sample.id, "material menu did not copy the selected file")
+        session.directoryVisible = false
+        await settle(host)
+        require(!contains(host, "workbench-sidebar") && session.stagedItem?.id == sample.id, "reader mode lost the file")
+        session.directoryVisible = true
+        await settle(host)
         require(contains(host, "shelf-search-toggle") == false, "search toggle still present")
         session.materialsExpanded = false
         await settle(host)
-        require(contains(host, "item-copy") == false, "collapsed materials still listed files")
+        require(contains(host, "delete-item-menu") == false, "collapsed materials still listed files")
         session.materialsExpanded = true
         session.selectMaterial(sample.id)
         session.selectMaterial(sample.id)
@@ -59,6 +68,9 @@ enum WorkbenchE2E {
         require((try? Data(contentsOf: sample.sourceURL)) == original, "original modified")
         require(session.panelHeight == stableHeight, "window changed size")
         await shot("03-result", host, out)
+        let resultMenu = verifyMenu(host, "delete-result-menu", actions: ["result-copy", "hide-result", "delete-result"])
+        require(resultMenu.items.last?.title.contains("执行记录") == true, "result menu does not name run history")
+        require(!session.showsFirstActionHint, "result still offered the initial extraction")
         session.toggleComparison()
         require(session.comparisonSource?.id == sample.id, "wrong comparison source")
         await shot("04-compare", host, out)
@@ -76,7 +88,8 @@ enum WorkbenchE2E {
         guard let clip = session.clipRecords.first else { fail("history missing") }
         session.selectClipboard(clip.id)
         await settle(host)
-        require(contains(host, "clip-row-copy") && contains(host, "clip-row-admit") && contains(host, "clip-row-delete"), "clipboard row actions missing")
+        let clipMenu = verifyMenu(host, "clip-row-delete-menu", actions: ["clip-row-copy", "clip-row-admit", "clip-row-delete"])
+        require(clipMenu.items.last?.title.contains("记录") == true, "clipboard menu must identify the record")
         require(session.clipboardBoard.changeCount == clipboardCount && session.items.count == materialCount, "clipboard preview mutated state")
         require(session.stagedItem == nil && !session.canRunSlot(.recipe(.pdfText)) && !session.canSendToTUI, "clipboard used stale material selection")
         session.presentJobResult(sourceIDs: [sample.id])
@@ -91,9 +104,14 @@ enum WorkbenchE2E {
         session.selectMaterial(sample.id)
         session.selectClipboard(clip.id)
         session.removeSelected()
+        require(session.deletionRequest != nil && session.clipRecords.contains { $0.id == clip.id }, "Delete bypassed confirmation")
+        session.deletionRequest = nil
+        require(session.clipRecords.contains { $0.id == clip.id }, "Cancel removed clip")
         session.removeSelected()
+        guard let request = session.deletionRequest else { fail("missing second deletion request") }
+        session.confirmDeletion(request)
         require(!session.clipRecords.contains { $0.id == clip.id } && session.shelf.item(id: sample.id) != nil, "clipboard delete removed material")
-        let missing = DropAgentPaths.root.appendingPathComponent("missing.txt")
+        let missing = MolisDropPaths.root.appendingPathComponent("missing.txt")
         if let draft = ClipDraft(kind: .files, title: "missing.txt", filePaths: [missing.path]) { session.clipHistory.record(draft) }
         session.refreshClips()
         guard let missingClip = session.clipRecords.first(where: { $0.title == "missing.txt" }) else { fail("missing clip not recorded") }
@@ -186,7 +204,10 @@ enum WorkbenchE2E {
         session.selectResult(other.id)
         session.updateShelfQuery(other.title)
         require(session.visibleResults.map(\.id) == [other.id], "result filter fixture")
-        session.deleteResult(other.id)
+        session.deletionRequest = .result(other.id, other.title)
+        session.deletionRequest = nil
+        require(session.shelf.result(id: other.id) != nil, "cancel removed result")
+        session.confirmDeletion(.result(other.id, other.title))
         session.removeSelected()
         require(readmitted.allSatisfy { session.shelf.item(id: $0.id) != nil }, "repeated Delete crossed into the material section")
         require(session.selectedResultID == nil && session.resultItemsForDelivery.isEmpty,
@@ -194,7 +215,7 @@ enum WorkbenchE2E {
         session.updateShelfQuery("")
         let a = session.shelf.addResult(ResultRecord(
             sourceItemIDs: [sample.id], recipe: "测试", title: "重试 A.md", kind: .markdown,
-            jobDirectory: DropAgentPaths.jobs.appendingPathComponent(UUID().uuidString),
+            jobDirectory: MolisDropPaths.jobs.appendingPathComponent(UUID().uuidString),
             status: .failed, failureReason: "上次处理已中断，请重新选择动作。"
         ))
         let b = session.shelf.addResult(ResultRecord(sourceItemIDs: [sample.id], recipe: "测试", title: "重试 B.md", kind: .markdown, status: .failed))
@@ -227,7 +248,7 @@ enum WorkbenchE2E {
             guard let url = item.parts.first?.url else { return false }
             return (try? String(contentsOf: url, encoding: .utf8)) == body
         }, "deleting a result broke imported material")
-        let big = DropAgentPaths.root.appendingPathComponent("big #1.md")
+        let big = MolisDropPaths.root.appendingPathComponent("big #1.md")
         let largeText = Data(String(repeating: "a line · 示例\n", count: 120_000).utf8)
         try? largeText.write(to: big)
         session.admit(urls: [big])
@@ -240,7 +261,7 @@ enum WorkbenchE2E {
         require(preview.truncated && preview.text.utf8.count <= PreviewExcerpt.limit + 2, "unbounded preview")
         require((try? Data(contentsOf: staged)) == largeText, "bounded preview truncated the file")
         session.deleteItem(bigRow.id)
-        let folder = DropAgentPaths.root.appendingPathComponent("项目资料", isDirectory: true)
+        let folder = MolisDropPaths.root.appendingPathComponent("项目资料", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let note = folder.appendingPathComponent("会议纪要.md")
         try? Data("# 工作台改版\n\n材料始终可见。指令固定在下方。\n\n- 选择文件即可预览\n- 结果按需对照原文\n- 剪贴板历史默认展开\n".utf8).write(to: note)
@@ -259,10 +280,10 @@ enum WorkbenchE2E {
         session.refresh()
         require(session.stagedItem?.id == sample.id && !session.canRunSlot(.recipe(.pdfText)), "running state lost preview or accepted action")
         let currentEngine = session.agent.settings.tuiEngine
-        let currentRoot = DropAgentPaths.jobs
-        session.setWorkspaceFolder(.jobs, url: DropAgentPaths.root.appendingPathComponent("elsewhere"))
+        let currentRoot = MolisDropPaths.jobs
+        session.setWorkspaceFolder(.jobs, url: MolisDropPaths.root.appendingPathComponent("elsewhere"))
         session.setTUIPreference(currentEngine == .codex ? .codex : .codex)
-        require(DropAgentPaths.jobs == currentRoot && session.agent.settings.tuiEngine == currentEngine, "switched workspace or runtime during active operation")
+        require(MolisDropPaths.jobs == currentRoot && session.agent.settings.tuiEngine == currentEngine, "switched workspace or runtime during active operation")
         session.dismissError()
         await shot("08-running", host, out)
         try? session.shelf.patch(id: sample.id) { $0.status = .failed; $0.failureReason = "处理被取消，可以重新运行。" }
@@ -272,7 +293,7 @@ enum WorkbenchE2E {
         session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
         session.otherOpen = true
         session.aiTab = .tty
-        session.tuiSessionDirectory = DropAgentPaths.tuiInbox
+        session.tuiSessionDirectory = MolisDropPaths.tuiInbox
         session.selectResult(result.id)
         session.comparingResult = false
         await shot("10-chat", host, out)
@@ -291,8 +312,11 @@ enum WorkbenchE2E {
         window.setContentSize(NSSize(width: 800, height: session.panelHeight))
         host.frame.size = NSSize(width: 800, height: session.panelHeight)
         await shot("11-narrow-en", host, out)
-        require(contains(host, "actions-overflow"), "narrow toolbar has no menu for clipped actions")
+        require(contains(host, "import-result") && contains(host, "compare-result") && !contains(host, "actions-overflow"),
+                "comparison must show delivery controls instead of input recipes")
         session.selectMaterial(sample.id)
+        await shot("11a-narrow-actions", host, out)
+        require(contains(host, "actions-overflow"), "narrow toolbar has no menu for clipped actions")
         session.chooseRecipe(.summarize)
         require(session.canConfirmRun, "initial action disabled")
         guard let extra = session.items.first(where: { $0.kind == .clip || $0.kind == .markdown }) else { fail("second input") }
@@ -369,7 +393,7 @@ enum WorkbenchE2E {
         session.hideResult(combined.id)
         require(session.selectedResultID == nil && session.paneFocus == .input, "deleted result left dead selection")
         for item in session.items { session.hideItem(item.id) }
-        let memo = DropAgentPaths.root.appendingPathComponent("周五工作备忘.md")
+        let memo = MolisDropPaths.root.appendingPathComponent("周五工作备忘.md")
         try? Data("""
         # 周五工作备忘
 
@@ -461,7 +485,7 @@ enum WorkbenchE2E {
     private static func verifyWatch(_ session: AppSession, material: Item) async {
         let board = session.clipboardBoard
         guard board.name != .general else { fail("test requires a private clipboard") }
-        let file = DropAgentPaths.root.appendingPathComponent("external notes 7319.txt")
+        let file = MolisDropPaths.root.appendingPathComponent("external notes 7319.txt")
         let original = Data("FINCH 7319".utf8)
         do { try original.write(to: file, options: .withoutOverwriting) } catch { fail("file for watch test") }
         board.clearContents()
@@ -625,8 +649,10 @@ enum WorkbenchE2E {
         guard let target = marker(host), !target.isHiddenOrHasHiddenAncestor else { fail("missing control \(id)") }
         let frame = target.convert(target.bounds, to: host)
         let visible = target.visibleRect
-        // Reserve the bottom toolbar and the window shadow. A clipped scroll row must fail this check.
-        let pane = host.bounds.insetBy(dx: LivePanelChrome.dockShadowPad, dy: LivePanelChrome.dockShadowPad + 40)
+        // Review actions replace the toolbar. Keep them entirely below the title bar and above the shadow.
+        var pane = host.bounds.insetBy(dx: LivePanelChrome.dockShadowPad, dy: LivePanelChrome.dockShadowPad + 8)
+        if host.isFlipped { pane.origin.y += 40 }
+        pane.size.height -= 40
         require(frame.width >= 44 && frame.height >= 28 && visible.height >= frame.height - 1 && pane.contains(frame),
                 "control \(id) clipped: \(frame), visible \(visible), pane \(pane)")
     }
@@ -635,6 +661,21 @@ enum WorkbenchE2E {
         if let terminal = view as? LocalProcessTerminalView { return terminal }
         return view.subviews.lazy.compactMap { findTerminal($0) }.first
     }
+    private static func verifyMenu(_ host: NSView, _ id: String, actions: [String]) -> NSMenu {
+        func find(_ view: NSView) -> NSPopUpButton? {
+            if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        guard let button = find(host), !button.isHiddenOrHasHiddenAncestor,
+              button.visibleRect.width >= 18, let menu = button.menu else { fail("missing row menu \(id)") }
+        let items = menu.items.dropFirst().filter { !$0.isSeparatorItem }
+        let details = items.map { "\($0.identifier?.rawValue ?? "?") action=\($0.action != nil) target=\($0.target != nil) enabled=\($0.isEnabled)" }
+        require(items.compactMap { $0.identifier?.rawValue } == actions &&
+                items.allSatisfy { $0.action != nil && $0.target != nil && $0.isEnabled },
+                "row menu \(id) expected \(actions), got \(details)")
+        return menu
+    }
+
     private static func contains(_ view: NSView, _ needle: String) -> Bool {
         if view.accessibilityIdentifier().contains(needle) { return true }
         if (view.accessibilityLabel() ?? "").contains(needle) { return true }

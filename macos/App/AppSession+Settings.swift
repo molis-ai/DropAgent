@@ -1,17 +1,18 @@
 import AppKit
-import DropAgentAgent
-import DropAgentIngest
-import DropAgentJob
+import MolisDropRuntime
+import MolisDropIngest
+import MolisDropJob
 import Foundation
 
 extension AppSession {
     var machineBusy: Bool {
-        modelBusy || savingResults || preparingTUI || addingRuntime || jobInFlight || !runningItems.isEmpty ||
+        answerNeedsSaving || modelBusy || savingResults || preparingTUI || addingRuntime || jobInFlight || !runningItems.isEmpty ||
             isCapturing || !pageTasks.isEmpty || importsInProgress > 0 || isAdmittingFiles || pendingTUI != nil
     }
 
     var busySettingsMessage: String {
-        Copy.t("任务完成后可以切换工作区或终端。", "Wait for the current operation to finish before changing folders or runtimes.")
+        if answerNeedsSaving { return Copy.t("请先保存对话中的回答。", "Save your chat answer first.") }
+        return Copy.t("任务完成后可以切换工作区或终端。", "Wait for the current operation to finish before changing folders or runtimes.")
     }
 
     var activeTerminalMessage: String {
@@ -26,7 +27,7 @@ extension AppSession {
 
     func pickTUIExecutable() {
         let panel = NSOpenPanel()
-        panel.title = Copy.t("选择终端 Agent 可执行文件", "Choose a terminal agent executable")
+        panel.title = Copy.t("选择终端工具 可执行文件", "Choose a CLI executable")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -192,14 +193,14 @@ extension AppSession {
         switch kind {
         case .inbox:
             prefs.inboxPath = url?.path
-            DropAgentPaths.inboxOverride = url
+            MolisDropPaths.inboxOverride = url
         case .jobs:
             prefs.jobsPath = url?.path
-            DropAgentPaths.jobsOverride = url
+            MolisDropPaths.jobsOverride = url
         }
-        try? DropAgentPaths.ensure()
-        ingest = IngestService(shelf: shelf, inboxRoot: DropAgentPaths.inbox)
-        job = JobService(shelf: shelf, agent: jobRunner ?? agent, jobsRoot: DropAgentPaths.jobs)
+        try? MolisDropPaths.ensure()
+        ingest = IngestService(shelf: shelf, inboxRoot: MolisDropPaths.inbox)
+        job = JobService(shelf: shelf, agent: jobRunner ?? agent, jobsRoot: MolisDropPaths.jobs)
         savePreferences()
     }
 

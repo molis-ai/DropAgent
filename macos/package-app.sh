@@ -3,29 +3,29 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
-BUILD_CONFIGURATION="${DROPAGENT_CONFIGURATION:-debug}"
+BUILD_CONFIGURATION="${MOLIS_DROP_CONFIGURATION:-debug}"
 case "$BUILD_CONFIGURATION" in
   debug|release) ;;
-  *) echo "DROPAGENT_CONFIGURATION must be debug or release" >&2; exit 1 ;;
+  *) echo "MOLIS_DROP_CONFIGURATION must be debug or release" >&2; exit 1 ;;
 esac
-if [[ "${DROPAGENT_VARIANT:-}" == local ]]; then
-  swift build --jobs 1 --configuration "$BUILD_CONFIGURATION" --product DropAgent
+if [[ "${MOLIS_DROP_VARIANT:-}" == local ]]; then
+  swift build --jobs 1 --configuration "$BUILD_CONFIGURATION" --product molis-drop
 else
-  swift build --configuration "$BUILD_CONFIGURATION" --product DropAgent
+  swift build --configuration "$BUILD_CONFIGURATION" --product molis-drop
 fi
 BIN_DIR="$(swift build --configuration "$BUILD_CONFIGURATION" --show-bin-path)"
 bash "$ROOT/scripts/build-prologue.sh"
 
-APP="$ROOT/dist/DropAgent.app"
+APP="$ROOT/dist/molis-drop.app"
 BUNDLE_ID="local.dropagent"
-if [[ "${DROPAGENT_VARIANT:-}" == "review" ]]; then
-  APP="$ROOT/dist/DropAgent Review.app"
+if [[ "${MOLIS_DROP_VARIANT:-}" == "review" ]]; then
+  APP="$ROOT/dist/molis-drop Review.app"
   BUNDLE_ID="local.dropagent.review"
-elif [[ "${DROPAGENT_VARIANT:-}" == "local" ]]; then
-  APP="$ROOT/dist/DropAgent Local.app"
+elif [[ "${MOLIS_DROP_VARIANT:-}" == "local" ]]; then
+  APP="$ROOT/dist/molis-drop Local.app"
   BUNDLE_ID="local.dropagent.daily"
 fi
-BIN="$BIN_DIR/DropAgent"
+BIN="$BIN_DIR/molis-drop"
 mkdir -p "$APP/Contents/MacOS"
 cp "$ROOT/App/Info.plist" "$APP/Contents/Info.plist"
 if [[ "$BUNDLE_ID" != "local.dropagent" ]]; then
@@ -34,13 +34,13 @@ if [[ "$BUNDLE_ID" != "local.dropagent" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleName $DISPLAY_NAME" "$APP/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $DISPLAY_NAME" "$APP/Contents/Info.plist"
 fi
-cp "$BIN" "$APP/Contents/MacOS/DropAgent"
-chmod +x "$APP/Contents/MacOS/DropAgent"
+cp "$BIN" "$APP/Contents/MacOS/molis-drop"
+chmod +x "$APP/Contents/MacOS/molis-drop"
 
 ICON_SRC="$ROOT/scripts/make-icon.swift"
-ICON_PNG="$ROOT/dist/DropAgent-1024.png"
-ICONSET="$ROOT/dist/DropAgent.iconset"
-ICNS="$APP/Contents/Resources/DropAgent.icns"
+ICON_PNG="$ROOT/dist/molis-drop-1024.png"
+ICONSET="$ROOT/dist/molis-drop.iconset"
+ICNS="$APP/Contents/Resources/molis-drop.icns"
 mkdir -p "$APP/Contents/Resources" "$ICONSET"
 cp "$ROOT/../LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/../NOTICE" "$APP/Contents/Resources/NOTICE"
@@ -60,7 +60,7 @@ sips -z 1024 1024 "$ICON_PNG" --out "$ICONSET/icon_512x512@2x.png" >/dev/null
 iconutil -c icns "$ICONSET" -o "$ICNS"
 rm -rf "$ICONSET" "$ICON_PNG"
 
-ENT="$ROOT/App/DropAgent.entitlements"
+ENT="$ROOT/App/molis-drop.entitlements"
 IDENTITY=""
 if [[ "$BUNDLE_ID" == "local.dropagent" ]]; then
   IDENTITY="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"

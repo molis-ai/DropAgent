@@ -4,25 +4,27 @@ import SwiftUI
 enum Palette {
     @MainActor static var isDark = false
 
-    static var panel: Color { color(light: 0xFCFCFB, dark: 0x19191B) }
-    static var panel2: Color { color(light: 0xF5F5F4, dark: 0x111112) }
+    static var panel: Color { color(light: 0xFDFDFC, dark: 0x19191C) }
+    static var panel2: Color { panel }
     static var panelHover: Color { color(light: 0xEEEEEE, dark: 0x242427) }
-    static var panelPress: Color { color(light: 0xE8E9EE, dark: 0x28282F) }
-    static var text: Color { color(light: 0x292A2E, dark: 0xE9E9ED) }
-    static var muted: Color { color(light: 0x74757D, dark: 0x96969F) }
+    static var panelPress: Color { color(light: 0xEDEDEC, dark: 0x2A2B2F) }
+    static var text: Color { color(light: 0x1B1C20, dark: 0xF0F0F3) }
+    static var muted: Color { color(light: 0x5F636E, dark: 0xA6A7B1) }
     static var faint: Color { muted }
     static var line: Color { color(light: 0xE8E8E6, dark: 0x2B2B2F) }
-    static var accent: Color { color(light: 0x66709E, dark: 0xA6AFD5) }
+    static var accent: Color { color(light: 0x536590, dark: 0xA6AFD5) }
     static var accentPressed: Color { color(light: 0x4B5874, dark: 0xC5CDE6) }
-    static var onAccent: Color { color(light: 0xFAF9F6, dark: 0x2B3142) }
-    static var danger: Color { color(light: 0x8C594B, dark: 0xE0B5A5) }
-    static var warning: Color { IconTone.ochre.ink }
+    static var onAccent: Color { color(light: 0xFFFFFF, dark: 0x1B1C1F) }
+    static var danger: Color { color(light: 0xA33B34, dark: 0xF19A92) }
+    static var warning: Color { color(light: 0x885716, dark: 0xEBBB75) }
+    static var action: Color { color(light: 0x1B1C1F, dark: 0xF2F3F6) }
+    static var actionPressed: Color { color(light: 0x38393D, dark: 0xDCDDE1) }
     static var ice: Color { IconTone.blue.ink }
     static var run: Color { accent }
     static var tty: Color { IconTone.plum.ink }
     static var ttyWell: Color { color(light: 0xF8F7F4, dark: 0x222329) }
     static var ttyMuted: Color { faint }
-    static var field: Color { color(light: 0xEEEEED, dark: 0x202023) }
+    static var field: Color { color(light: 0xF2F2F1, dark: 0x25262A) }
     static var tagFill: Color { IconTone.slate.fill }
     static var tagInk: Color { IconTone.slate.ink }
 
@@ -72,13 +74,13 @@ enum Palette {
     static var floatExpand: Animation { .timingCurve(0.16, 1, 0.3, 1, duration: LivePanelChrome.floatExpandDuration) }
     static var onboardingStep: Animation { .timingCurve(0.16, 1, 0.3, 1, duration: 0.3) }
 
-    static var paperNS: NSColor { current(light: 0xFCFCFB, dark: 0x19191B) }
-    static var paper2NS: NSColor { current(light: 0xF5F5F4, dark: 0x111112) }
+    static var paperNS: NSColor { current(light: 0xFDFDFC, dark: 0x19191C) }
+    static var paper2NS: NSColor { paperNS }
     static var ttyWellNS: NSColor { current(light: 0xF8F7F4, dark: 0x222329) }
     static var ttyInkNS: NSColor { current(light: 0x383A43, dark: 0xE2E3E9) }
-    static var textNS: NSColor { current(light: 0x292A2E, dark: 0xE9E9ED) }
+    static var textNS: NSColor { current(light: 0x1B1C20, dark: 0xF0F0F3) }
     static var selectionNS: NSColor { current(light: 0xD6DCEB, dark: 0x4D5874) }
-    static var mutedNS: NSColor { current(light: 0x74757D, dark: 0x96969F) }
+    static var mutedNS: NSColor { current(light: 0x5F636E, dark: 0xA6A7B1) }
     static var faintNS: NSColor { mutedNS }
 
     static var ttyOSCDefaults: String {

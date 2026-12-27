@@ -1,15 +1,15 @@
 import AppKit
-import DropAgentAgent
-import DropAgentJob
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropJob
+import MolisDropShelf
 import SwiftUI
 
 enum PanelPreview {
     @MainActor
     static func run() {
-        DropAgentPaths.prepareDiagnostics("preview")
+        MolisDropPaths.prepareDiagnostics("preview")
         let app = NSApplication.shared
-        app.setActivationPolicy(DropAgentPaths.offscreen ? .prohibited : .regular)
+        app.setActivationPolicy(MolisDropPaths.offscreen ? .prohibited : .regular)
         StabilityE2E.monitorOffscreen()
         let delegate = Delegate()
         app.delegate = delegate
@@ -20,12 +20,12 @@ enum PanelPreview {
         var session: AppSession!
         private var window: NSWindow?
         private var hosting: PaperHostView<PanelRootView>?
-        private let out = DropAgentPaths.root.appendingPathComponent("preview", isDirectory: true)
+        private let out = MolisDropPaths.root.appendingPathComponent("preview", isDirectory: true)
 
         func applicationDidFinishLaunching(_ notification: Notification) {
             // Launch Services may apply LSUIElement during launch after the
             // early policy request. Lock down diagnostics before creating UI.
-            if DropAgentPaths.offscreen {
+            if MolisDropPaths.offscreen {
                 NSApp.setActivationPolicy(.prohibited)
                 StabilityE2E.assertOffscreen()
             }
@@ -44,14 +44,14 @@ enum PanelPreview {
             host.frame = NSRect(x: 0, y: 0, width: LivePanelChrome.panelWidth, height: LivePanelChrome.panelHeight)
             window.contentView = host
             Palette.applyPaperChrome(to: window, host: host)
-            if !DropAgentPaths.offscreen { window.makeKeyAndOrderFront(nil) }
+            if !MolisDropPaths.offscreen { window.makeKeyAndOrderFront(nil) }
             self.window = window
             self.hosting = host
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 await self.captureSequence(host: host)
-                if DropAgentPaths.offscreen { StabilityE2E.assertOffscreen() }
+                if MolisDropPaths.offscreen { StabilityE2E.assertOffscreen() }
                 NSApp.terminate(nil)
             }
         }
@@ -114,7 +114,7 @@ enum PanelPreview {
             snapshot(host, name: "02-no-agent")
             if hadAgent { session.refreshPresence() }
 
-            let pdf = DropAgentPaths.root.appendingPathComponent("sample.pdf")
+            let pdf = MolisDropPaths.root.appendingPathComponent("sample.pdf")
             try? OnboardingSample.write(to: pdf)
             session.admit(urls: [pdf])
             await settle()
@@ -143,7 +143,8 @@ enum PanelPreview {
             session.recipePresence = .none
             await settle()
             snapshot(host, name: "03c-tui-only")
-            if hadAgent { session.refreshPresence() }
+            // Keep the review fixture independent of tools installed on this Mac.
+            session.recipePresence = .codex(path: URL(fileURLWithPath: "/usr/bin/true"), isolation: .workspace)
             await settle()
 
             session.chooseRecipe(.summarize)
@@ -182,7 +183,7 @@ enum PanelPreview {
                 await settle()
                 snapshot(host, name: "05b-waiting")
 
-                let output = DropAgentPaths.jobs.appendingPathComponent("preview/output/summary.md")
+                let output = MolisDropPaths.jobs.appendingPathComponent("preview/output/summary.md")
                 try? FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? Data("""
                 # 总结
@@ -237,7 +238,7 @@ enum PanelPreview {
                 snapshot(host, name: "06b-done-work")
                 session.selectResult(summary.id)
 
-                let jsonOut = DropAgentPaths.jobs.appendingPathComponent("preview/output/extracted.json")
+                let jsonOut = MolisDropPaths.jobs.appendingPathComponent("preview/output/extracted.json")
                 try? Data("{\"discount\":\"9%\",\"note\":\"副本\"}".utf8).write(to: jsonOut)
                 let extracted = session.shelf.addResult(
                     ResultRecord(
@@ -256,7 +257,7 @@ enum PanelPreview {
                 session.selectResult(summary.id)
             }
 
-            let webFolder = DropAgentPaths.inbox.appendingPathComponent("preview-web", isDirectory: true)
+            let webFolder = MolisDropPaths.inbox.appendingPathComponent("preview-web", isDirectory: true)
             try? FileManager.default.createDirectory(at: webFolder, withIntermediateDirectories: true)
             let urlFile = webFolder.appendingPathComponent("url.txt")
             try? Data("https://example.com\n".utf8).write(to: urlFile)
@@ -301,7 +302,7 @@ enum PanelPreview {
                 session.aiTab = .work
             }
 
-            let shotFile = DropAgentPaths.inbox.appendingPathComponent("preview-shot.png")
+            let shotFile = MolisDropPaths.inbox.appendingPathComponent("preview-shot.png")
             let shotImage = NSImage(size: NSSize(width: 280, height: 96), flipped: false) { rect in
                 NSColor(calibratedWhite: 0.16, alpha: 1).setFill()
                 rect.fill()
@@ -332,7 +333,7 @@ enum PanelPreview {
             }
             session.aiTab = .work
 
-            let clipFile = DropAgentPaths.inbox.appendingPathComponent("clip.txt")
+            let clipFile = MolisDropPaths.inbox.appendingPathComponent("clip.txt")
             try? Data("渠道折扣从 14% 收到 9%\n不要对外讲具体数字。".utf8).write(to: clipFile)
             if let clip = try? session.shelf.add(Item(
                 kind: .clip,
@@ -350,7 +351,7 @@ enum PanelPreview {
                 session.remove(id: clip.id)
             }
 
-            let linkFile = DropAgentPaths.inbox.appendingPathComponent("link.txt")
+            let linkFile = MolisDropPaths.inbox.appendingPathComponent("link.txt")
             try? Data("https://dropoverapp.com\n".utf8).write(to: linkFile)
             if let link = try? session.shelf.add(Item(
                 kind: .url,
@@ -368,7 +369,7 @@ enum PanelPreview {
                 session.remove(id: link.id)
             }
 
-            let bundle = DropAgentPaths.root.appendingPathComponent("bundle", isDirectory: true)
+            let bundle = MolisDropPaths.root.appendingPathComponent("bundle", isDirectory: true)
             try? FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
             try? Data("会议纪要".utf8).write(to: bundle.appendingPathComponent("notes.md"))
             try? Data("报价表".utf8).write(to: bundle.appendingPathComponent("quote.txt"))
@@ -385,7 +386,7 @@ enum PanelPreview {
                 session.remove(id: folderID)
             }
 
-            let zip = DropAgentPaths.root.appendingPathComponent("archive.zip")
+            let zip = MolisDropPaths.root.appendingPathComponent("archive.zip")
             try? Data("PK".utf8).write(to: zip)
             session.admit(urls: [zip])
             await settle()
@@ -400,7 +401,7 @@ enum PanelPreview {
                 session.remove(id: zipID)
             }
 
-            let jsonFile = DropAgentPaths.root.appendingPathComponent("data.json")
+            let jsonFile = MolisDropPaths.root.appendingPathComponent("data.json")
             try? Data("{\"note\":\"副本\",\"discount\":\"9%\"}".utf8).write(to: jsonFile)
             session.admit(urls: [jsonFile])
             await settle()
@@ -412,7 +413,7 @@ enum PanelPreview {
                 session.remove(id: jsonID)
             }
 
-            let swiftFile = DropAgentPaths.root.appendingPathComponent("main.swift")
+            let swiftFile = MolisDropPaths.root.appendingPathComponent("main.swift")
             try? Data("let star = *not italic*\n".utf8).write(to: swiftFile)
             session.admit(urls: [swiftFile])
             await settle()
@@ -425,7 +426,7 @@ enum PanelPreview {
             }
             session.aiTab = .work
 
-            let notes = DropAgentPaths.root.appendingPathComponent("notes.md")
+            let notes = MolisDropPaths.root.appendingPathComponent("notes.md")
             try? Data("第二份材料".utf8).write(to: notes)
             session.admit(urls: [notes])
             await settle()
@@ -461,7 +462,7 @@ enum PanelPreview {
                     TTYLine(kind: "file", text: "材料  Example Domain"),
                     TTYLine(kind: "in", text: "›  读一下这页"),
                 ]
-                session.tuiSessionDirectory = DropAgentPaths.tuiInbox
+                session.tuiSessionDirectory = MolisDropPaths.tuiInbox
                 session.tuiProcessRunning = true
                 session.ptyLive = false
                 session.toggleSelect(id: sentID, command: false)
@@ -507,7 +508,7 @@ enum PanelPreview {
                 snapshot(host, name: "11b-failed-work")
             }
 
-            let retryNote = DropAgentPaths.inbox.appendingPathComponent("retry-fail.md")
+            let retryNote = MolisDropPaths.inbox.appendingPathComponent("retry-fail.md")
             try? Data("# retry fail\n".utf8).write(to: retryNote)
             session.admit(urls: [retryNote])
             await settle()

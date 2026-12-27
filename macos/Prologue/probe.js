@@ -2,7 +2,7 @@ import {createRuntime, collectRun} from "@prologue/sdk"
 import {createMemoryHost} from "@prologue/sdk/testing"
 async function verify() {
   const host = createMemoryHost()
-  const runtime = await createRuntime({host, app:{appId:"dropagent.probe",appVersion:"1.0.0"}, network:{model:true}, preset:"model-only"})
+  const runtime = await createRuntime({host, app:{appId:"molis-drop.probe",appVersion:"1.0.0"}, network:{model:true}, preset:"model-only"})
   const cred = await host.writeCredential({label:"fixture",secret:{plaintext:new TextEncoder().encode("synthetic")}})
   const session = await runtime.sessions.create()
   const run = await session.startRun({protocol:"openai-compatible", endpoint:"https://example.com/v1/chat/completions", model:"fixture",credentialRef:cred.ref,messages:[{role:"user",text:"test"}]})

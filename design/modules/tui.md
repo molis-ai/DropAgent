@@ -1,6 +1,6 @@
 # 模块：TUI
 
-包：`DropAgentTUI`
+包：`MolisDropTUI`
 
 ## 做什么
 

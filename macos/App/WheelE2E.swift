@@ -1,5 +1,5 @@
 import AppKit
-import DropAgentShelf
+import MolisDropShelf
 import SwiftUI
 
 /// Drives the production drag controller and AppKit destination with explicit event coordinates.
@@ -37,7 +37,7 @@ enum WheelE2E {
               let window = view.window else { fail(["no production wheel view"]) }
 
         var wheelReady: Bool {
-            if DropAgentPaths.offscreen {
+            if MolisDropPaths.offscreen {
                 check(!window.isVisible && !NSApp.isActive, "background wheel became visible or active")
                 return edge.catcherArmed
             }
@@ -52,7 +52,7 @@ enum WheelE2E {
         }
         var sources: [URL] = []
         for (index, name) in files.enumerated() {
-            let source = DropAgentPaths.root.appendingPathComponent(name)
+            let source = MolisDropPaths.root.appendingPathComponent(name)
             do { try Data(bodies[index].utf8).write(to: source) }
             catch { fail(["write source: \(error)"]) }
             sources.append(source)
@@ -83,7 +83,7 @@ enum WheelE2E {
             check(session.selectedItems.first?.title == name, "newly dropped file not selected")
         }
 
-        let reloaded = ShelfStore(fileURL: DropAgentPaths.shelfFile)
+        let reloaded = ShelfStore(fileURL: MolisDropPaths.shelfFile)
         reloaded.load()
         for (index, name) in files.enumerated() {
             let matches = reloaded.items().filter { $0.title == name }
@@ -118,7 +118,7 @@ enum WheelE2E {
         // Finder trace: the panel starts 49pt above the wheel center, before the
         // shelf petal. The visible wheel must own that route and the release.
         panelFrame = NSRect(x: center.x - 100, y: center.y + 49, width: 200, height: 180)
-        let overlapSource = DropAgentPaths.root.appendingPathComponent("wheel-panel-overlap.txt")
+        let overlapSource = MolisDropPaths.root.appendingPathComponent("wheel-panel-overlap.txt")
         let overlapBody = "Finder drag across an overlapping panel\n"
         try? Data(overlapBody.utf8).write(to: overlapSource)
         defer {
@@ -157,7 +157,7 @@ enum WheelE2E {
         check(session.items.count == beforeDirectPanel + 1, "direct panel drop did not admit")
 
         let left = NSPoint(x: panelFrame.minX + 12, y: panelFrame.minY + 24)
-        let leftSource = DropAgentPaths.root.appendingPathComponent("panel-left-drop.txt")
+        let leftSource = MolisDropPaths.root.appendingPathComponent("panel-left-drop.txt")
         let leftBody = "Finder drop on the left of the panel\n"
         try? Data(leftBody.utf8).write(to: leftSource)
         defer {
@@ -173,7 +173,7 @@ enum WheelE2E {
         check(session.items.count == beforeLeft + 1, "left panel release did not admit")
         check(session.items.filter { $0.title == leftSource.lastPathComponent }.count == 1, "left panel drop admitted more than once")
 
-        let bounceSource = DropAgentPaths.root.appendingPathComponent("panel-bounce-drop.txt")
+        let bounceSource = MolisDropPaths.root.appendingPathComponent("panel-bounce-drop.txt")
         let bounceBody = "mouse-up before destination callback\n"
         try? Data(bounceBody.utf8).write(to: bounceSource)
         defer {
@@ -194,7 +194,7 @@ enum WheelE2E {
         check(session.items.count == beforeBounce + 1, "already-admitted drop duplicated")
         bounceHost.draggingEnded(bounceInfo)
 
-        let hostSource = DropAgentPaths.root.appendingPathComponent("panel-host-drop.txt")
+        let hostSource = MolisDropPaths.root.appendingPathComponent("panel-host-drop.txt")
         let hostBody = "AppKit destination then mouse-up\n"
         try? Data(hostBody.utf8).write(to: hostSource)
         defer {
@@ -245,7 +245,7 @@ enum WheelE2E {
         edge.handleDrag(type: .leftMouseDragged, at: center, now: startTime.addingTimeInterval(8.3))
         check(!wheelReady && !session.systemDragActive, "empty drag reused old cargo")
         if !failures.isEmpty { fail(failures) }
-        if DropAgentPaths.offscreen { fputs("wheel: offscreen routing and delivery only, private drag board\n", stdout) }
+        if MolisDropPaths.offscreen { fputs("wheel: offscreen routing and delivery only, private drag board\n", stdout) }
         fputs("e2e: wheel ok — consecutive drops, temporary empty board, AppKit acceptance, persisted copies, overlapping panel route/release, direct panel drop, left panel drop, cancellation\n", stdout)
     }
 

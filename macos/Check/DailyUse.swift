@@ -1,10 +1,10 @@
 import AppKit
-import DropAgentAgent
-import DropAgentIngest
-import DropAgentJob
-import DropAgentPasteboard
-import DropAgentShelf
-import DropAgentTUI
+import MolisDropRuntime
+import MolisDropIngest
+import MolisDropJob
+import MolisDropPasteboard
+import MolisDropShelf
+import MolisDropTUI
 import Foundation
 import os
 

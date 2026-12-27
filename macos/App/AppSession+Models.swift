@@ -1,10 +1,10 @@
-import DropAgentAgent
-import DropAgentJob
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 extension AppSession {
-    static var modelsFile: URL { DropAgentPaths.root.appendingPathComponent("models.json") }
+    static var modelsFile: URL { MolisDropPaths.root.appendingPathComponent("models.json") }
     var currentModel: ModelConnection? {
         guard let id = settings.connectionID else { return nil }
         return models.first { $0.id == id && $0.valid }
@@ -14,6 +14,11 @@ extension AppSession {
     var modelTarget: String {
         guard let model = currentModel else { return tuiTitle }
         return (model.name.isEmpty ? model.model : "\(model.name) · \(model.model)") + " · " + model.host
+    }
+
+    func addOwnModel() {
+        configureAI()
+        if !machineBusy && !tuiProcessRunning && !enteringKey { wantsNewModel = true }
     }
 
     func configureAI() {
@@ -31,7 +36,7 @@ extension AppSession {
     }
 
     private func persist(_ values: [ModelConnection]) throws {
-        guard !protectedFiles.contains(Self.modelsFile), DropAgentPaths.save(values, to: Self.modelsFile) else { throw ModelFailure.storage }
+        guard !protectedFiles.contains(Self.modelsFile), MolisDropPaths.save(values, to: Self.modelsFile) else { throw ModelFailure.storage }
         models = values
     }
 
@@ -109,10 +114,15 @@ extension AppSession {
                         progress: @escaping (String) -> Void) async throws -> ModelReply {
         try Task.checkCancellation()
         guard currentModel == connection else { throw AgentError.runtimeChanged }
-        let file = DropAgentPaths.root.appendingPathComponent("Sessions/\(sessionID.uuidString).sealed")
+        let file = MolisDropPaths.root.appendingPathComponent("Sessions/\(sessionID.uuidString).sealed")
         let previous = try await ModelVault.shared.read(file)
         guard messages.reduce(0, { $0 + $1.text.utf8.count }) <= 180_000 else { throw ModelFailure.limit }
-        let runtime = PrologueBridge(connection:connection, checkpoint: { data in
+        #if DEBUG
+        let transport = diagnosticTransport ?? .production
+        #else
+        let transport = ModelTransport.production
+        #endif
+        let runtime = PrologueBridge(connection:connection, transport:transport, checkpoint: { data in
             try await ModelVault.shared.write(data, to:file)
         }, progress:progress)
         let result = try await runtime.perform(messages:messages,previous:previous,extraction:extraction,images:images)
@@ -134,7 +144,7 @@ extension AppSession {
     }
 
     nonisolated static func sessionFile(_ id:UUID, _ suffix:String) -> URL {
-        DropAgentPaths.root.appendingPathComponent("Sessions/\(id.uuidString).\(suffix)")
+        MolisDropPaths.root.appendingPathComponent("Sessions/\(id.uuidString).\(suffix)")
     }
 
     @discardableResult

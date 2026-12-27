@@ -19,7 +19,7 @@ enum SettingsGuideCopy {
             ? Copy.t("剪贴板历史已开启。", "Clipboard history is enabled.")
             : Copy.t("剪贴板历史已暂停。", "Clipboard monitoring is paused for history.")
         let status = stageFiles
-            ? Copy.t("在其他应用复制本地文件会直接加入材料，原件留在原处。", "Copying local files also adds them as materials. DropAgent keeps the originals in place.")
+            ? Copy.t("在其他应用复制本地文件会直接加入材料，原件留在原处。", "Copying local files also adds them as materials. molis-drop keeps the originals in place.")
             : Copy.t("未开启自动暂存复制的文件，仍可手动粘贴。剪贴板历史可独立开关。", "Automatic file staging is off. You can still paste manually. Clipboard history has a separate switch.")
         return [selection, history, status].joined(separator: Copy.t("", " "))
     }
@@ -59,8 +59,8 @@ enum SettingsGuideCopy {
     static var dropOutTitle: String { Copy.t("导出结果", "Export results") }
     static var dropOut: String {
         Copy.t(
-            "可复制文件、拖到接收应用，或多选结果后点「导出到…」。重名文件会自动编号。导出后，DropAgent 中的副本会保留。隐藏只移出列表，删除结果会清理该任务的文件夹。拖出网页材料时，文件夹里包含链接和已获取的正文、截图。",
-            "Copy a file, drag it to another app, or select results and choose “Export to…”. Duplicate names are numbered. After export, copies remain in DropAgent. Hiding only removes the entry from the list. Deleting a result removes its job folder. A dragged web page includes its link and any text and screenshot captured."
+            "可复制文件、拖到接收应用，或多选结果后点「导出到…」。重名文件会自动编号。导出后，molis-drop 中的副本会保留。隐藏只移出列表，删除结果会清理该任务的文件夹。拖出网页材料时，文件夹里包含链接和已获取的正文、截图。",
+            "Copy a file, drag it to another app, or select results and choose “Export to…”. Duplicate names are numbered. After export, copies remain in molis-drop. Hiding only removes the entry from the list. Deleting a result removes its job folder. A dragged web page includes its link and any text and screenshot captured."
         )
     }
 }

@@ -1,5 +1,5 @@
-import DropAgentIngest
-import DropAgentShelf
+import MolisDropIngest
+import MolisDropShelf
 import SwiftUI
 
 struct ContentStage: View {
@@ -21,11 +21,14 @@ struct ContentStage: View {
     var body: some View {
         let active = !readOnly && session.editingCopy?.id == item.id ? session.editingCopy?.url : nil
         let check = readOnly || active != nil ? nil : StageEdit.textCandidate(item).map {
-            EditCheck(version: FileVersion($0), inbox: DropAgentPaths.inbox, jobs: DropAgentPaths.jobs)
+            EditCheck(version: FileVersion($0), inbox: MolisDropPaths.inbox, jobs: MolisDropPaths.jobs)
         }
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                Image(systemName: FileKindGlyph.symbol(kind: item.kind, tag: item.displayTag))
+                    .foregroundStyle(Palette.muted).accessibilityHidden(true)
                 Text(item.title)
+                    .font(.system(size: 13, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !readOnly && session.paneFocus == .input && session.selectedItems.count > 1 {
@@ -33,7 +36,7 @@ struct ContentStage: View {
                         .foregroundStyle(Palette.muted).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text("\(readOnly ? Copy.t("原文", "Source") : session.paneFocus == .result ? Copy.t("结果", "Result") : Copy.t("材料", "Material")) · \(item.displayTag)")
+                Text("\(readOnly ? Copy.t("原文", "Source") : session.paneFocus == .result ? Copy.t("结果", "Result") : Copy.t("工作副本", "Working copy")) · \(item.displayTag)")
                     .font(.system(size: 11)).foregroundStyle(Palette.muted).lineLimit(1)
                 if item.kind == .web, !readOnly, item.status != .running {
                     if item.isAwaitingPage {
@@ -55,11 +58,17 @@ struct ContentStage: View {
                             .accessibilityIdentifier("retry-screenshot")
                     }
                 }
+                if !readOnly && session.paneFocus == .result && !session.showsFloat {
+                    Button { session.toggleOther() } label: { Image(systemName: "bubble.left") }
+                        .buttonStyle(IconButtonStyle())
+                        .help(Copy.t("就结果提问", "Ask about this result"))
+                        .accessibilityIdentifier("result-chat")
+                }
                 if active != nil || (check != nil && check == editable) {
                     Button(session.stageEditing ? Copy.t("完成编辑", "Done editing") : Copy.t("编辑副本", "Edit copy")) {
                         if session.stageEditing { session.stopStageEdit() } else { session.beginStageEdit() }
                     }
-                    .buttonStyle(QuietButtonStyle())
+                    .buttonStyle(QuietButtonStyle(subtle: true))
                     .disabled(item.status == .confirm || item.status == .running)
                     .accessibilityIdentifier("stage-edit")
                 }
@@ -144,8 +153,8 @@ struct ContentStage: View {
             StageEditor(
                 itemID: item.id,
                 url: url,
-                inboxRoot: DropAgentPaths.inbox,
-                jobsRoot: DropAgentPaths.jobs,
+                inboxRoot: MolisDropPaths.inbox,
+                jobsRoot: MolisDropPaths.jobs,
                 usesCodeFont: usesCodeFont(url),
                 onCancel: { session.stopStageEdit() }
             )

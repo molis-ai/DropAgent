@@ -1,5 +1,5 @@
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 extension AppSession {
@@ -17,9 +17,9 @@ extension AppSession {
         return true
     }
     var composerPlaceholder: String {
-        if currentModel != nil { return Copy.t("写下问题，回车确认发送", "Ask a question, then review before sending") }
+        if currentModel != nil { return Copy.t("写下问题，↵ 确认发送，⇧↵ 换行", "Ask a question · ↵ Review · ⇧↵ New line") }
         if preparingTUI { return Copy.t("正在准备副本…", "Preparing copies…") }
-        if hasAgent == false { return Copy.t("未发现终端 Agent", "No terminal agent found") }
+        if hasAgent == false { return Copy.t("未找到所选终端工具", "Selected CLI not found") }
         if isCapturing { return Copy.t("正在抓当前页", "Capturing the current page") }
         if selectedItems.contains(where: \.isAwaitingPage) {
             return Copy.t("正在抓取网页正文", "Loading page content")
@@ -34,7 +34,7 @@ extension AppSession {
     }
     var recipeUnavailableText: String {
         if probingRuntime { return Copy.t("正在检查可用动作…", "Checking supported actions…") }
-        guard hasAgent else { return Copy.t("未发现终端 Agent。", "No terminal agent found.") }
+        guard hasAgent else { return Copy.t("未找到所选终端工具。", "Selected CLI not found.") }
         if helpUnavailable {
             return Copy.t("未读到 \(tuiTitle) 的命令帮助。请在终端菜单中点「重新检测」。",
                           "Could not read \(tuiTitle) command help. Choose Check again in the terminal menu.")
@@ -71,7 +71,7 @@ extension AppSession {
     }
 
     var showsFirstActionHint: Bool {
-        Onboarding.shouldShowCoach(
+        paneFocus == .input && !showsFloat && Onboarding.shouldShowCoach(
             dismissed: prefs.firstActionHintDismissed,
             hasSelection: selectedItems.isEmpty == false,
             isBusy: isCapturing
@@ -222,10 +222,10 @@ extension AppSession {
         if !hasRecipe && (helpUnavailable || probingRuntime) { return recipeUnavailableText }
         if hasAgent == false {
             if canRunRecipe(.imageText) {
-                return "这张图可以提取文字。其他动作需要终端 Agent。"
+                return "这张图可以提取文字。其他动作需要配置 AI。"
             }
             if canRunRecipe(.pdfText) {
-                return "这份 PDF 可以抽出文字。其他动作需要终端 Agent。"
+                return "这份 PDF 可以抽出文字。其他动作需要配置 AI。"
             }
             return "点右上角配置自己的模型或选择终端。图片和 PDF 可在本机提取文字。"
         }

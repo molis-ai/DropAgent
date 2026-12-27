@@ -1,6 +1,6 @@
 import AppKit
-import DropAgentJob
-import DropAgentShelf
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 struct ShortcutAction: Codable, Equatable, Identifiable {

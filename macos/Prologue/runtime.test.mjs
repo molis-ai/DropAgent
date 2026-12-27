@@ -3,7 +3,7 @@ import {readFileSync} from "node:fs"
 import {runInThisContext} from "node:vm"
 let previous="", sent=0, answer="山雀 7319", mode="normal"
 const packets=[]
-globalThis.window={webkit:{messageHandlers:{dropagent:{async postMessage(m){
+globalThis.window={webkit:{messageHandlers:{molisDrop:{async postMessage(m){
   if(m.kind==="hello") return mode==="mismatch"?0:1
   if(m.kind==="checkpoint"){previous=m.data;return}
   if(m.kind!=="send") return
@@ -27,14 +27,14 @@ globalThis.window={webkit:{messageHandlers:{dropagent:{async postMessage(m){
     "data: [DONE]\n\n"
   ]
   if(mode==="failure") throw Error("request failed")
-  for(let i=0;i<frames.length;i++) window.dropAgent.frame(m.id,i,frames[i])
+  for(let i=0;i<frames.length;i++) window.molisDrop.frame(m.id,i,frames[i])
   return frames.length+(mode==="missing"?1:0)
 }}}}}
 runInThisContext(readFileSync(".build/prologue/prologue.js","utf8"))
 const config={id:"fixture",model:"test",endpoint:"https://example.org/v1/chat/completions",protocol:"openai-compatible",
   credentialRef:{id:"credential",kind:"credential",revision:1},messages:[{role:"user",text:"first"}]}
 async function perform(options={}) {
-  return JSON.parse(await window.dropAgent.perform({...config,...options}))
+  return JSON.parse(await window.molisDrop.perform({...config,...options}))
 }
 const initial=await perform()
 console.log("first",initial,sent)

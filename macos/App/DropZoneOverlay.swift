@@ -10,7 +10,7 @@ struct DropZoneOverlay: View {
     var body: some View {
         let visible = hot || offered
         return ZStack {
-            Palette.panel.opacity(hot ? 0.42 : 0.32)
+            Palette.panel
             RoundedRectangle(cornerRadius: LivePanelChrome.cardRadius, style: .continuous)
                 .strokeBorder(
                     Palette.text.opacity(hot ? 0.38 : 0.18),
@@ -19,12 +19,12 @@ struct DropZoneOverlay: View {
                 .padding(10)
             VStack(spacing: 8) {
                 Image(systemName: "tray.and.arrow.down")
-                    .font(.system(size: 18, weight: .light))
+                    .font(.system(size: 30, weight: .regular))
                 Text(title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                 if subtitle.isEmpty == false {
                     Text(subtitle)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 13))
                         .foregroundStyle(Palette.muted)
                 }
             }

@@ -1,4 +1,4 @@
-import DropAgentJob
+import MolisDropJob
 import SwiftUI
 
 struct ActionChipFrameKey: PreferenceKey {
@@ -44,12 +44,13 @@ struct RecipeChooser: View {
     @State private var dragOrder: [String] = []
     @State private var previewIDs: [String] = []
     @State private var chipFrames: [String: CGRect] = [:]
+    @State private var actionViewport = CGRect.zero
     @State private var clippedEdges: Edge.Set = []
     @State private var startFrames: [String: CGRect] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if session.showsFirstActionHint {
+            if session.showsFirstActionHint && (session.guidedSample != nil || session.hasRecipe) {
                 if session.guidedSample != nil {
                     SampleActionGuide(session: session)
                 } else {
@@ -83,7 +84,7 @@ struct RecipeChooser: View {
                 }
                 .padding(.horizontal, 6)
             }
-            actionRow
+            if session.guidedSample == nil || !session.showsFirstActionHint { actionRow }
         }
     }
 
@@ -93,7 +94,9 @@ struct RecipeChooser: View {
             HStack(spacing: 6) {
                 ForEach(session.barSlots(organizing: session.actionBarEditing)) { slot in
                     slotChip(slot)
-                        .opacity(draggingID == slot.id ? 0 : 1)
+                        .opacity(draggingID == slot.id || isOverflowItem(slot) ? 0 : 1)
+                        .allowsHitTesting(!isOverflowItem(slot))
+                        .accessibilityHidden(isOverflowItem(slot))
                         .offset(x: neighborOffset(slot.id))
                         .animation(
                             reduceMotion || draggingID == slot.id ? nil : Palette.selectionMotion,
@@ -111,6 +114,9 @@ struct RecipeChooser: View {
             }
             .padding(.leading, 2)
             .coordinateSpace(name: "action-bar")
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.bounds(of: .named("action-viewport")) ?? .zero
+            } action: { actionViewport = $0 }
             .onGeometryChange(for: Edge.Set.self) { proxy in
                 guard let visible = proxy.bounds(of: .named("action-viewport")) else { return [] }
                 var edges: Edge.Set = []
@@ -146,7 +152,6 @@ struct RecipeChooser: View {
                 recipeButton(
                     title: Copy.t("对话", "Chat"),
                     symbol: session.currentModel == nil ? "terminal" : "bubble.left",
-                    tone: .plum,
                     enabled: true,
                     selected: session.otherOpen,
                     help: Copy.t("打开对话，确认要发送的材料。", "Open chat and review the selected materials."),
@@ -179,6 +184,12 @@ struct RecipeChooser: View {
                 .help(actionMenuLabel)
                 .background(AccessibleID(identifier: overflowing ? "actions-overflow" : "actions-menu").frame(width: 0, height: 0))
         }
+    }
+
+    private func isOverflowItem(_ slot: ActionSlot) -> Bool {
+        guard !session.actionBarEditing, actionViewport.width > 0, actionViewport.minX < 1,
+              let frame = chipFrames[slot.id] else { return false }
+        return frame.maxX > actionViewport.maxX + 1
     }
 
     private var overflowing: Bool {
@@ -249,7 +260,7 @@ struct RecipeChooser: View {
             recipeButton(
                 title: slotTitle(slot),
                 symbol: slotSymbol(slot),
-                tone: slotTone(slot),
+                primary: !session.actionBarEditing && slot.id == primarySlot?.id,
                 enabled: session.actionBarEditing || session.canRunSlot(slot),
                 selected: false,
                 help: session.slotHelp(slot),
@@ -381,17 +392,18 @@ struct RecipeChooser: View {
         }
     }
 
-    private func slotTone(_ slot: ActionSlot) -> Palette.IconTone {
-        switch slot {
-        case .recipe(let recipe): return RecipeGlyph.tone(recipe)
-        case .shortcut: return .ochre
-        }
+    private var primarySlot: ActionSlot? {
+        let slots = session.barSlots(organizing: false)
+        return slots.first {
+            if case .recipe(let recipe) = $0 { return recipe == .pdfText || recipe == .imageText }
+            return false
+        } ?? slots.first(where: session.canRunSlot)
     }
 
     private func recipeButton(
         title: String,
         symbol: String,
-        tone: Palette.IconTone = .slate,
+        primary: Bool = false,
         enabled: Bool,
         selected: Bool,
         help: String,
@@ -402,13 +414,13 @@ struct RecipeChooser: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 14, weight: .regular))
-                    .foregroundStyle(enabled ? tone.ink : Palette.faint)
                 Text(title)
                     .lineLimit(1)
                     .fixedSize()
             }
         }
-        .buttonStyle(ActionButtonStyle(selected: selected))
+        .buttonStyle(ActionButtonStyle(selected: selected, primary: primary))
+        .background(identifier == "recipe-other" ? Palette.field : .clear, in: RoundedRectangle(cornerRadius: 8))
         .disabled(!enabled)
         .help(help)
         .accessibilityIdentifier(identifier)

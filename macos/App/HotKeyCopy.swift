@@ -14,7 +14,7 @@ enum HotKeyCopy {
             return Copy.t("\(tuiTitle) 在任务副本里跑。", "\(tuiTitle) runs in a job copy.")
         }
         if hasAgent { return missingJobLine(tuiTitle: tuiTitle) }
-        return Copy.t("未发现终端 Agent。", "No terminal agent found.")
+        return Copy.t("未找到所选终端工具。", "Selected CLI not found.")
     }
 
     static func recipeApprovalWaitLine(tuiTitle: String) -> String {
@@ -114,11 +114,11 @@ enum HotKeyCopy {
         return captureOK
             ? Copy.t(
                 "还没选择 AI 来源。可以把文件放到左边，或 \(HotKeyCenter.shared.captureChord.label) 抓当前页。也可点右上角配置自己的模型。",
-                "No terminal agent found. You can still stage files on the left, or capture with \(HotKeyCenter.shared.captureChord.label). The chip can pick an installed TUI."
+                "Selected CLI not found. You can still stage files on the left, or capture with \(HotKeyCenter.shared.captureChord.label). The chip can pick an installed TUI."
             )
             : Copy.t(
                 "还没选择 AI 来源。可以把文件放到左边，或用菜单抓当前页。也可点右上角配置自己的模型。",
-                "No terminal agent found. You can still stage files on the left, or capture from the menu. The chip can pick an installed TUI."
+                "Selected CLI not found. You can still stage files on the left, or capture from the menu. The chip can pick an installed TUI."
             )
     }
 

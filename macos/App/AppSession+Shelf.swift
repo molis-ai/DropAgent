@@ -1,10 +1,45 @@
-import DropAgentIngest
-import DropAgentJob
-import DropAgentShelf
+import MolisDropIngest
+import MolisDropJob
+import MolisDropShelf
+import MolisDropPasteboard
 import Foundation
 import AppKit
 
+// Capture the exact targets before showing the sheet. Focus can change before confirmation.
+enum DeletionRequest {
+    case material(ItemID, String)
+    case result(ResultID, String)
+    case clips([ClipID], String)
+
+    var title: String {
+        switch self {
+        case .material(_, let name): return Copy.t("删除「\(name)」的工作副本？", "Delete the working copy of “\(name)”?")
+        case .result(_, let name): return Copy.t("删除结果「\(name)」？", "Delete result “\(name)”?")
+        case .clips(let ids, let name):
+            return ids.count == 1 ? Copy.t("删除剪贴板记录「\(name)」？", "Delete clip “\(name)”?")
+                : Copy.t("删除选中的 \(ids.count) 条剪贴板记录？", "Delete \(ids.count) selected clips?")
+        }
+    }
+
+    var impact: String {
+        switch self {
+        case .material: return Copy.t("工作副本将永久删除。原件和已生成的结果保留。", "This permanently deletes the copy. Original files and results are kept.")
+        case .result: return Copy.t("将删除本次任务的输出文件和执行记录。原材料、已导出的文件和重新加入的副本保留。", "Deletes the output and run history. Inputs, exports and reimported copies are kept.")
+        case .clips: return Copy.t("删除本机历史记录和缓存的图片。不会清空系统剪贴板，也不会删除已加入的材料。", "Removes local history and cached images. Your clipboard and added materials are kept.")
+        }
+    }
+}
+
 extension AppSession {
+    func confirmDeletion(_ request: DeletionRequest) {
+        deletionRequest = nil
+        switch request {
+        case .material(let id, _): deleteItem(id)
+        case .result(let id, _): deleteResult(id)
+        case .clips(let ids, _): for id in ids { deleteClip(id) }
+        }
+    }
+
     var runningItems: [Item] { shelf.items().filter { $0.status == .running } }
 
     func openTab(_ tab: AITab) {
@@ -177,7 +212,7 @@ extension AppSession {
         folderPreviewURL = nil
         let ids = Set(record.sourceItemIDs.filter { shelf.item(id: $0) != nil })
         guard !ids.isEmpty else {
-            errorText = Copy.t("原材料已不在架子上，请重新添加。", "The source materials are no longer on the shelf. Add them again.")
+            errorText = Copy.t("原材料已不在工作区，请重新添加。", "The source materials are no longer in the workspace. Add them again.")
             return
         }
         spotlight.setText("")
@@ -185,7 +220,7 @@ extension AppSession {
         paneFocus = .input
         aiTab = .work
         errorText = ids.count == Set(record.sourceItemIDs).count ? nil
-            : Copy.t("部分原材料已不在架子上。已选中余下材料，请补齐后再试。", "Some materials are no longer on the shelf. The remaining files are selected. Add the missing ones before retrying.")
+            : Copy.t("部分原材料已不在工作区。已选中余下材料，请补齐后再试。", "Some materials are no longer in the workspace. The remaining files are selected. Add the missing ones before retrying.")
         refresh()
     }
 
@@ -259,7 +294,7 @@ extension AppSession {
         guard flushStageEdit() else { return }
         guard let item = shelf.item(id: id), item.status != .running else { return }
         if item.parts.contains(where: {
-            FileManager.default.fileExists(atPath: $0.url.path) && !OwnedCopy.isInside($0.url, root: DropAgentPaths.inbox)
+            FileManager.default.fileExists(atPath: $0.url.path) && !OwnedCopy.isInside($0.url, root: MolisDropPaths.inbox)
         }) {
             errorText = Copy.t("副本在其他工作区。请切回原来的文件夹后删除，或仅从列表隐藏。",
                                "The copy belongs to another workspace. Switch back to delete it, or hide it from this list.")
@@ -277,7 +312,8 @@ extension AppSession {
     func removeSelected() {
         guard flushStageEdit() else { return }
         if paneFocus == .clipboard {
-            for id in visibleClips.map(\.id) where clipSelection.contains(id) { deleteClip(id) }
+            let clips = visibleClips.filter { clipSelection.contains($0.id) }
+            if let first = clips.first { deletionRequest = .clips(clips.map(\.id), first.title) }
             return
         }
         if paneFocus == .result {

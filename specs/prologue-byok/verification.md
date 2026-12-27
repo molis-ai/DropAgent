@@ -18,7 +18,7 @@ Review 使用独立应用标识和资料目录。诊断使用新建的空目录�
 - 首轮试验基于 Prologue `654115d8280d1aefe64ec27f1a79730feb25c058` 和原生宿主改动。当前构建以[合入前复测](#合入前复测)中的配套版本为准。
 - [脚本入口](../../macos/Prologue/runtime.js)通过真实 SDK 的 `model-only` 运行，使用模型注册、探测、会话、结构化校验、流式收集和回放。Prologue 增加 `@prologue/sdk/native` 与 `resources.claimModelImage`。仅提取了模型所需的原生接口。没有引入 Tauri 窗口、通用命令权限或共享 Rust C ABI。
 - [Swift 桥接](../../macos/App/PrologueBridge.swift)使用独立 WKWebView 和非持久数据存储。[宿主](../../macos/App/ModelTransport.swift)负责 HTTPS、超时、响应限制和禁止跳转。原生层核对端点、密钥引用和本次图片授权，在派发时填入 Key 与图片字节。自定义域名做 DNS 预检，尚未绑定实际连接地址。已知服务的明确 HTTPS 路径兼容本机 VPN 合成解析。需继续核对与上游网络规则的一致性。
-- [材料准备](../../macos/Packages/DropAgentJob/Sources/ModelMaterial.swift)单次最多 100 份文件、120,000 字节正文，图片和 PDF 页图合计最多 6 张、10 MB。一次只派发一项已确认的请求。超限或不可读时提示缩小范围。当前不自动拆分长材料，也不会自动补发或付费修复。
+- [材料准备](../../macos/Packages/MolisDropJob/Sources/ModelMaterial.swift)单次最多 100 份文件、120,000 字节正文，图片和 PDF 页图合计最多 6 张、10 MB。一次只派发一项已确认的请求。超限或不可读时提示缩小范围。当前不自动拆分长材料，也不会自动补发或付费修复。
 - 首轮试验的 SDK 包的 SHA-256 为 `4a2883ec60eb277b4af39263830c21b47681dbc59ad246a3dfc795f2152506e4`。随包脚本为 `44741830b3554e81c875ab61372afa46cb08d961fff2ffa5d2aa33d1a4afd670`。使用 esbuild 0.28.2。普通同版本 rc.4 不具备新增接口。公开构建前须解决消费端依赖获取和再分发条件。基础内核检查可单独执行。
 
 ## 真实服务结果

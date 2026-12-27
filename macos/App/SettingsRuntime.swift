@@ -1,5 +1,5 @@
 import SwiftUI
-import DropAgentAgent
+import MolisDropRuntime
 
 struct SettingsRuntime: View {
     @ObservedObject var session: AppSession

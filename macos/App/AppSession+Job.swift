@@ -1,6 +1,6 @@
-import DropAgentAgent
-import DropAgentJob
-import DropAgentShelf
+import MolisDropRuntime
+import MolisDropJob
+import MolisDropShelf
 import Foundation
 
 extension AppSession {
@@ -140,14 +140,14 @@ extension AppSession {
     func startWheelRecipe(ids: [ItemID], recipe: RecipeID) async {
         guard flushStageEdit() else { return }
         guard !jobInFlight, runningItems.isEmpty else {
-            errorText = Copy.t("已有任务在运行。新材料已保留，请稍后选择动作。", "A job is running. Your new materials are on the shelf.")
+            errorText = Copy.t("已有任务在运行。新材料已保留，请稍后选择动作。", "A job is running. Your new materials are in the workspace.")
             return
         }
         guard hasRecipe else {
             if needsAISetup { configureAI() }
             errorText = hasAgent
                 ? recipeUnavailableText
-                : Copy.t("选择模型或终端后再处理。文件已留在架子上。", "Choose a model or terminal. Files stayed on the shelf.")
+                : Copy.t("选择模型或终端后再处理。文件已留在材料中。", "Choose a model or terminal. Files remain in Materials.")
             return
         }
         let spec = RecipeCatalog.spec(recipe)
